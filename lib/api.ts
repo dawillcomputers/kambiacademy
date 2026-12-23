@@ -95,6 +95,20 @@ export const api = {
   endBootcampLiveClass: (sessionId: number) =>
     request<any>('/api/bootcamps/live-class', { method: 'POST', body: JSON.stringify({ action: 'end', sessionId }) }),
 
+  // E-library v2
+  libraryHome: () => request<any>('/api/books?home=1'),
+  browseBooks: (params: { q?: string; category?: string; price?: string; sort?: string; page?: number }) => {
+    const qs = new URLSearchParams({ browse: '1' });
+    Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== '' && v !== null) qs.set(k, String(v)); });
+    return request<any>(`/api/books?${qs.toString()}`);
+  },
+  bookDetails: (id: number) => request<any>(`/api/books?id=${id}`),
+  myLibrary: () => request<any>('/api/books?mine=1'),
+  libraryAction: (body: Record<string, any>) => request<any>('/api/books/me', { method: 'POST', body: JSON.stringify(body) }),
+  libraryCategories: () => request<any>('/api/books/categories'),
+  createLibraryCategory: (body: { name: string; icon?: string }) => request<any>('/api/books/categories', { method: 'POST', body: JSON.stringify(body) }),
+  deleteLibraryCategory: (id: number) => request<any>('/api/books/categories', { method: 'DELETE', body: JSON.stringify({ id }) }),
+
   // Fetches the book file with auth and returns a blob URL for the reader/download.
   fetchBookBlobUrl: async (id: number) => {
     const token = localStorage.getItem('auth_token');
