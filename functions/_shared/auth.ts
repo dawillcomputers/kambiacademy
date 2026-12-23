@@ -114,7 +114,7 @@ export async function getSuperAdminBillingStatus(user: any, db: D1Database): Pro
     };
   }
 
-  if (bill.owedMonths > 0) {
+  if (bill.amountOwedUsd > 0) {
     return {
       applies: true,
       status: 'owing',

@@ -12,11 +12,14 @@ import { getBillingCurrencyConfig, toChargeAmount } from '../_shared/billingConf
 import {
   BILLING_PAYEE_NAME,
   addMonths,
+  confirmOnlinePayment,
   countOwedMonths,
   getHostingFlutterwaveSecret,
+  getSystemCreditUsd,
   getPlanTerms,
   getSystemBillState,
   getSystemPaidThrough,
+  type InvoiceRow,
   type SystemBillingEnv,
   type SystemBillingPlan,
 } from '../_shared/systemBilling';
@@ -64,12 +67,13 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     const result = await env.DB.prepare(
       `SELECT invoice_number AS invoiceNumber, amount_usd AS amountUsd, months, period_start AS periodStart,
               period_end AS periodEnd, charged_currency AS chargedCurrency, charged_amount AS chargedAmount,
-              status, created_at AS createdAt, paid_at AS paidAt
+              status, created_at AS createdAt, paid_at AS paidAt, receipt_number AS receiptNumber,
+              payment_method AS paymentMethod
        FROM system_billing_invoices
-       WHERE status = 'paid' OR created_by_user_id = ?
-       ORDER BY created_at DESC
-       LIMIT 24`,
-    ).bind(user!.id).all();
+       WHERE status = 'paid'
+       ORDER BY COALESCE(paid_at, created_at) DESC
+       LIMIT 36`,
+    ).all();
     payments = result.results || [];
   } catch {
     payments = [];
@@ -101,9 +105,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }
 
     const currencyConfig = await getBillingCurrencyConfig(env.DB);
-    const paidThrough = await getSystemPaidThrough(env.DB);
+    const [paidThrough, creditUsd] = await Promise.all([getSystemPaidThrough(env.DB), getSystemCreditUsd(env.DB)]);
     const owedMonths = countOwedMonths(paidThrough, new Date());
-    const terms = getPlanTerms(plan, owedMonths);
+    const terms = getPlanTerms(plan, owedMonths, creditUsd);
+    if (terms.priceUsd <= 0) {
+      return Response.json({ error: 'Nothing is owed right now.' }, { status: 400 });
+    }
     const chargeAmount = toChargeAmount(terms.priceUsd, currencyConfig);
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
@@ -138,12 +145,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     await env.DB.prepare(
       `INSERT INTO system_billing_invoices
          (id, invoice_number, billing_user_id, created_by_user_id, amount_usd, months, period_start, period_end,
-          charged_currency, charged_amount, fx_rate, status, transaction_ref, payment_url, created_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?, 'pending', ?,?,?)`,
+          charged_currency, charged_amount, fx_rate, status, transaction_ref, payment_url, created_at, credit_used_usd)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?, 'pending', ?,?,?,?)`,
     ).bind(
       id, invoiceNumber, user!.id, user!.id, terms.priceUsd, terms.months, periodStart, periodEnd,
       currencyConfig.currency, chargeAmount, currencyConfig.currency === 'NGN' ? currencyConfig.rate : null,
-      transactionRef, paymentUrl, now,
+      transactionRef, paymentUrl, now, terms.creditUsedUsd,
     ).run();
 
     await audit(env.DB, user!.id, 'system_billing_checkout_started',
@@ -157,10 +164,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     const transactionId = body.flutterwaveTransactionId ? String(body.flutterwaveTransactionId) : '';
     if (!transactionRef) return Response.json({ error: 'transactionRef is required' }, { status: 400 });
 
-    const invoice = await env.DB.prepare(
-      `SELECT id, invoice_number, months, amount_usd, charged_amount, charged_currency, status
-       FROM system_billing_invoices WHERE transaction_ref = ?`,
-    ).bind(transactionRef).first<{ id: string; invoice_number: string; months: number; amount_usd: number; charged_amount: number; charged_currency: string; status: string }>();
+    const invoice = await env.DB.prepare('SELECT * FROM system_billing_invoices WHERE transaction_ref = ?')
+      .bind(transactionRef).first<InvoiceRow>();
     if (!invoice) return Response.json({ error: 'Payment not found' }, { status: 404 });
 
     if (invoice.status === 'paid') {
@@ -187,24 +192,16 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       return Response.json({ status: 'failed', message: 'The payment could not be confirmed with Flutterwave yet.' });
     }
 
-    // The months paid for start from wherever coverage stands now, so two
-    // payments never cover the same months.
-    const paidThrough = await getSystemPaidThrough(env.DB);
-    const periodStart = paidThrough.toISOString();
-    const periodEnd = addMonths(paidThrough, invoice.months).toISOString();
-    const paidAt = new Date().toISOString();
-    await env.DB.prepare(
-      `UPDATE system_billing_invoices
-       SET status = 'paid', paid_at = ?, period_start = ?, period_end = ?, gateway_transaction_id = ?
-       WHERE id = ? AND status <> 'paid'`,
-    ).bind(paidAt, periodStart, periodEnd, transaction?.id ? String(transaction.id) : transactionId || null, invoice.id).run();
+    const confirmed = await confirmOnlinePayment(env.DB, invoice, transaction?.id ? String(transaction.id) : transactionId || null);
+    const periodEnd = confirmed?.paid_through_after || confirmed?.period_end || invoice.period_end;
 
     await audit(env.DB, user!.id, 'system_billing_paid',
-      `${user!.email} paid hosting invoice ${invoice.invoice_number} to ${BILLING_PAYEE_NAME}: ${invoice.months} month${invoice.months === 1 ? '' : 's'}, now paid through ${periodEnd}.`);
+      `${user!.email} paid hosting invoice ${invoice.invoice_number} to ${BILLING_PAYEE_NAME}: ${invoice.months} month${invoice.months === 1 ? '' : 's'}, receipt ${confirmed?.receipt_number || ''}, now paid through ${periodEnd}.`);
 
     return Response.json({
       status: 'success',
       message: `Payment confirmed. Hosting is paid through ${new Date(periodEnd).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Africa/Lagos' })}.`,
+      receiptNumber: confirmed?.receipt_number || null,
       bill: await getSystemBillState(env.DB),
     });
   }

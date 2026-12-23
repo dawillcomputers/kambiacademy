@@ -40,6 +40,7 @@ const TeacherMaterials = lazy(() => import('./src/pages/dashboard/teacher/materi
 const TeacherStudents = lazy(() => import('./src/pages/dashboard/teacher/students'));
 const TeacherSettings = lazy(() => import('./src/pages/dashboard/teacher/settings'));
 const TeacherAI = lazy(() => import('./src/pages/dashboard/teacher/ai'));
+const NdoveraBillingRecord = lazy(() => import('./src/pages/NdoveraBillingRecord'));
 import { api } from './lib/api';
 import { AuthProvider, useAuth } from './lib/auth';
 import { useScrollReveal } from './lib/useScrollReveal';
@@ -347,6 +348,7 @@ const AppShell: React.FC = () => {
               <Route path="/login" element={<Login />} />
               <Route path="/signup" element={<SignUp />} />
               <Route path="/payment-callback" element={<PaymentCallback />} />
+              <Route path="/ndovera-billing" element={<NdoveraBillingRecord />} />
               <Route path="/admin" element={<RequireAdmin><AdminPanel /></RequireAdmin>} />
               <Route path="/superadmin/*" element={<RequireSuperAdmin><SuperAdminRoutes /></RequireSuperAdmin>} />
               <Route path="/manager/*" element={<RequireBootcampManager><ManagerRoutes /></RequireBootcampManager>} />

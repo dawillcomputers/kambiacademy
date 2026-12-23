@@ -80,6 +80,21 @@ async function safeFirst<T>(db: D1Database, query: string, binds: unknown[] = []
   }
 }
 
+// Money paid that doesn't make up a whole month (for example a part payment
+// made directly to Ndovera Hosting) is kept as a credit in US dollars and taken
+// off the balance.
+export const CREDIT_SETTING_KEY = 'system_billing_credit_usd';
+
+export async function getSystemCreditUsd(db: D1Database): Promise<number> {
+  const row = await safeFirst<{ value: string }>(db, "SELECT value FROM platform_settings WHERE key = ?", [CREDIT_SETTING_KEY]);
+  const value = Number(row?.value ?? 0);
+  return Number.isFinite(value) && value > 0 ? roundExact(value) : 0;
+}
+
+// Dollar amounts are kept to 6 decimals so a naira part payment converts back to
+// the exact naira figure; screens round them for display.
+const roundExact = (value: number) => Math.round(value * 1e6) / 1e6;
+
 // The date up to which the site's hosting is paid for.
 export async function getSystemPaidThrough(db: D1Database): Promise<Date> {
   const [setting, subscription, invoice] = await Promise.all([
@@ -121,6 +136,8 @@ export interface SystemBillState {
   owedSince: string | null;
   amountOwedUsd: number;
   amountOwedCharge: number;
+  creditUsd: number;
+  creditCharge: number;
   chargeCurrency: string;
   nextIncreaseAt: string;
   lockAt: string;
@@ -128,28 +145,32 @@ export interface SystemBillState {
   options: SystemBillingOption[];
 }
 
-export function getPlanTerms(plan: SystemBillingPlan, owedMonths: number) {
+// creditUsedUsd is the part of the credit a checkout uses up. Only the full
+// balance uses the credit; the fixed plans keep it for later.
+export function getPlanTerms(plan: SystemBillingPlan, owedMonths: number, creditUsd = 0) {
   if (plan === 'balance') {
     const months = Math.max(1, owedMonths);
-    return { months, priceUsd: months * MONTHLY_RATE_USD, label: 'Full balance' };
+    const fullUsd = months * MONTHLY_RATE_USD;
+    const creditUsedUsd = Math.min(creditUsd, fullUsd);
+    return { months, priceUsd: roundExact(fullUsd - creditUsedUsd), creditUsedUsd, label: 'Full balance' };
   }
-  return SYSTEM_BILLING_PLANS[plan];
+  return { ...SYSTEM_BILLING_PLANS[plan], creditUsedUsd: 0 };
 }
 
 export async function getSystemBillState(db: D1Database, now = new Date(), currencyConfig?: BillingCurrencyConfig): Promise<SystemBillState> {
   const config = currencyConfig ?? (await getBillingCurrencyConfig(db));
-  const paidThrough = await getSystemPaidThrough(db);
+  const [paidThrough, creditUsd] = await Promise.all([getSystemPaidThrough(db), getSystemCreditUsd(db)]);
   const owedMonths = countOwedMonths(paidThrough, now);
-  const amountOwedUsd = owedMonths * MONTHLY_RATE_USD;
+  const amountOwedUsd = roundExact(Math.max(0, owedMonths * MONTHLY_RATE_USD - creditUsd));
   const lockAt = new Date(SYSTEM_BILLING_LOCK_AT);
-  const isLocked = now.getTime() >= lockAt.getTime() && paidThrough.getTime() <= now.getTime();
+  const isLocked = now.getTime() >= lockAt.getTime() && amountOwedUsd > 0;
 
-  const planKeys: SystemBillingPlan[] = owedMonths > 0
+  const planKeys: SystemBillingPlan[] = amountOwedUsd > 0
     ? ['balance', 'monthly', 'quarterly', 'yearly']
     : ['monthly', 'quarterly', 'yearly'];
 
   const options = planKeys.map((plan) => {
-    const terms = getPlanTerms(plan, owedMonths);
+    const terms = getPlanTerms(plan, owedMonths, creditUsd);
     return {
       plan,
       label: terms.label,
@@ -171,10 +192,169 @@ export async function getSystemBillState(db: D1Database, now = new Date(), curre
     owedSince: owedMonths > 0 ? paidThrough.toISOString() : null,
     amountOwedUsd,
     amountOwedCharge: toChargeAmount(amountOwedUsd, config),
+    creditUsd,
+    creditCharge: toChargeAmount(creditUsd, config),
     chargeCurrency: config.currency,
     nextIncreaseAt: addMonths(paidThrough, owedMonths).toISOString(),
     lockAt: lockAt.toISOString(),
     isLocked,
     options,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Payments and receipts
+// ---------------------------------------------------------------------------
+
+export const SITE_NAME = 'Kambi Academy';
+export const SITE_DOMAIN = 'kambiacademy.com';
+
+export interface InvoiceRow {
+  id: string;
+  invoice_number: string;
+  months: number;
+  amount_usd: number;
+  period_start: string;
+  period_end: string;
+  charged_currency: string;
+  charged_amount: number;
+  fx_rate: number | null;
+  status: string;
+  transaction_ref: string;
+  gateway_transaction_id: string | null;
+  created_at: string;
+  paid_at: string | null;
+  credit_used_usd: number | null;
+  credit_added_usd: number | null;
+  payment_method: string | null;
+  payment_reference: string | null;
+  receipt_number: string | null;
+  balance_after_usd: number | null;
+  paid_through_after: string | null;
+}
+
+export async function getInvoiceByReceipt(db: D1Database, receiptNumber: string) {
+  return db.prepare('SELECT * FROM system_billing_invoices WHERE receipt_number = ?').bind(receiptNumber).first<InvoiceRow>();
+}
+
+const newInvoiceNumber = (id: string, at = new Date()) => `NH-KA-${at.toISOString().slice(0, 7).replace('-', '')}-${id.slice(0, 8).toUpperCase()}`;
+const newReceiptNumber = (id: string, at = new Date()) => `NHR-${at.toISOString().slice(0, 10).replace(/-/g, '')}-${id.slice(0, 6).toUpperCase()}`;
+
+async function setCredit(db: D1Database, value: number) {
+  await db.prepare(
+    "INSERT INTO platform_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+  ).bind(CREDIT_SETTING_KEY, String(Math.max(0, roundExact(value)))).run();
+}
+
+// Gives a confirmed payment its receipt number and records what was still owed
+// right after it. Called once for every payment, online or recorded by hand.
+export async function stampReceipt(db: D1Database, invoiceId: string) {
+  const bill = await getSystemBillState(db);
+  const now = new Date();
+  await db.prepare(
+    `UPDATE system_billing_invoices
+     SET receipt_number = COALESCE(receipt_number, ?), balance_after_usd = ?, paid_through_after = ?,
+         credit_added_usd = ?
+     WHERE id = ?`,
+  ).bind(newReceiptNumber(invoiceId, now), bill.amountOwedUsd, bill.paidThrough, bill.creditUsd, invoiceId).run();
+  return db.prepare('SELECT * FROM system_billing_invoices WHERE id = ?').bind(invoiceId).first<InvoiceRow>();
+}
+
+// Confirms an online checkout: the months paid start from wherever coverage
+// stands now, any credit the checkout used is taken off, and a receipt is made.
+export async function confirmOnlinePayment(db: D1Database, invoice: InvoiceRow, gatewayTransactionId: string | null) {
+  const paidThrough = await getSystemPaidThrough(db);
+  const periodStart = paidThrough.toISOString();
+  const periodEnd = addMonths(paidThrough, invoice.months).toISOString();
+  const paidAt = new Date().toISOString();
+  const result = await db.prepare(
+    `UPDATE system_billing_invoices
+     SET status = 'paid', paid_at = ?, period_start = ?, period_end = ?, gateway_transaction_id = ?,
+         payment_method = COALESCE(payment_method, 'Flutterwave (online)'), payment_reference = COALESCE(payment_reference, ?)
+     WHERE id = ? AND status <> 'paid'`,
+  ).bind(paidAt, periodStart, periodEnd, gatewayTransactionId, gatewayTransactionId, invoice.id).run();
+
+  if ((result.meta?.changes ?? 0) > 0) {
+    const creditUsed = Number(invoice.credit_used_usd || 0);
+    if (creditUsed > 0) {
+      await setCredit(db, (await getSystemCreditUsd(db)) - creditUsed);
+    }
+  }
+
+  return stampReceipt(db, invoice.id);
+}
+
+export interface ManualPaymentInput {
+  amount: number;
+  currency: 'NGN' | 'USD';
+  method: string;
+  reference?: string | null;
+  paidAt: string; // ISO
+  billingUserId: number;
+}
+
+// Records a payment made outside the site (bank transfer, cash and so on).
+// Whole months it pays for move the paid-through date on; anything short of a
+// whole month is kept as credit and taken off the balance.
+export async function recordManualPayment(db: D1Database, input: ManualPaymentInput) {
+  const config = await getBillingCurrencyConfig(db);
+  const rate = input.currency === 'NGN' ? config.rate : null;
+  const amountUsd = roundExact(input.currency === 'NGN' ? input.amount / config.rate : input.amount);
+  const [paidThrough, creditBefore] = await Promise.all([getSystemPaidThrough(db), getSystemCreditUsd(db)]);
+  const total = creditBefore + amountUsd;
+  const months = Math.floor(total / MONTHLY_RATE_USD + 1e-9);
+  const creditAfter = roundExact(total - months * MONTHLY_RATE_USD);
+  const id = crypto.randomUUID();
+  const now = new Date();
+
+  await db.prepare(
+    `INSERT INTO system_billing_invoices
+       (id, invoice_number, billing_user_id, created_by_user_id, amount_usd, months, period_start, period_end,
+        charged_currency, charged_amount, fx_rate, status, transaction_ref, payment_url, created_at, paid_at,
+        credit_used_usd, credit_added_usd, payment_method, payment_reference)
+     VALUES (?,?,?,0,?,?,?,?,?,?,?, 'paid', ?, 'manual', ?, ?, ?, ?, ?, ?)`,
+  ).bind(
+    id, newInvoiceNumber(id, now), input.billingUserId, amountUsd, months,
+    paidThrough.toISOString(), addMonths(paidThrough, months).toISOString(),
+    input.currency, input.amount, rate, `manual-${id}`, now.toISOString(), input.paidAt,
+    Math.min(creditBefore, months * MONTHLY_RATE_USD), creditAfter, input.method, input.reference || null,
+  ).run();
+
+  await setCredit(db, creditAfter);
+  return stampReceipt(db, id);
+}
+
+const money = (amount: number, currency: string) => {
+  const value = Number(amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `${currency === 'NGN' ? 'NGN' : 'USD'} ${value}`;
+};
+
+const lagosDate = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Africa/Lagos' });
+
+// The facts printed on a receipt, all taken from the saved payment record.
+export function describeReceipt(row: InvoiceRow) {
+  const rate = Number(row.fx_rate || 0);
+  const currency = row.charged_currency || 'USD';
+  const toCharge = (usd: number) => (currency === 'NGN' && rate > 0 ? usd * rate : usd);
+  const months = Number(row.months || 0);
+  return {
+    receiptNumber: row.receipt_number || row.invoice_number,
+    issuedAt: row.paid_at || row.created_at,
+    paidAt: row.paid_at || row.created_at,
+    payee: BILLING_PAYEE_NAME,
+    payer: SITE_NAME,
+    payerSite: SITE_DOMAIN,
+    description: 'Academy subscription (hosting)',
+    periodLabel: months > 0
+      ? `Covers ${months} month${months === 1 ? '' : 's'}: ${lagosDate(row.period_start)} to ${lagosDate(row.period_end)}`
+      : 'Part payment, kept as credit towards the next month',
+    amountLabel: money(row.charged_amount, currency),
+    amountUsdLabel: currency === 'NGN' ? `About ${money(row.amount_usd, 'USD')}` : money(row.amount_usd, 'USD'),
+    rateLabel: currency === 'NGN' && rate > 0 ? `At NGN ${rate.toLocaleString('en-US')} to USD 1` : null,
+    method: row.payment_method || 'Online',
+    reference: row.payment_reference || null,
+    creditLabel: Number(row.credit_added_usd || 0) > 0 ? `Credit kept towards the next month: ${money(toCharge(Number(row.credit_added_usd)), currency)}` : null,
+    balanceAfterLabel: money(toCharge(Number(row.balance_after_usd || 0)), currency),
+    paidThroughLabel: row.paid_through_after ? lagosDate(row.paid_through_after) : lagosDate(row.period_end),
   };
 }

@@ -26,9 +26,19 @@ const SuperAdminBilling: React.FC = () => {
     void load();
   }, [load]);
 
+  const downloadReceipt = async (receiptNumber: string) => {
+    setError('');
+    try {
+      await api.downloadSystemBillingReceipt(receiptNumber);
+    } catch (downloadError) {
+      setError(downloadError instanceof Error ? downloadError.message : 'Could not download the receipt.');
+    }
+  };
+
   const bill = data?.bill;
   const payments: any[] = data?.payments || [];
-  const owing = Number(bill?.owedMonths || 0) > 0;
+  const owing = Number(bill?.amountOwedUsd || 0) > 0;
+  const credit = Number(bill?.creditUsd || 0) > 0;
 
   return (
     <div className="space-y-8 p-6 lg:p-8">
@@ -40,7 +50,7 @@ const SuperAdminBilling: React.FC = () => {
         {bill && (
           <p className="mt-3 max-w-3xl text-sm leading-7 text-[#A9B4CC]">
             {owing
-              ? `${bill.owedMonths} month${bill.owedMonths === 1 ? '' : 's'} at $${Number(bill.monthlyRateUsd).toFixed(2)} a month since ${formatDate(bill.paidThrough)}. The bill grows by one month on ${formatDate(bill.nextIncreaseAt)}.`
+              ? `${bill.owedMonths} month${bill.owedMonths === 1 ? '' : 's'} at $${Number(bill.monthlyRateUsd).toFixed(2)} a month since ${formatDate(bill.paidThrough)}${credit ? `, less ${formatCharge(bill.creditCharge, bill.chargeCurrency)} already paid towards it` : ''}. The bill grows by one month on ${formatDate(bill.nextIncreaseAt)}.`
               : `Hosting is paid through ${formatDate(bill.paidThrough)}.`}
           </p>
         )}
@@ -102,15 +112,23 @@ const SuperAdminBilling: React.FC = () => {
             {payments.map((payment) => (
               <div key={payment.invoiceNumber} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#16233A] px-4 py-3 text-sm">
                 <div>
-                  <p className="font-semibold text-[#EAF0FF]">{payment.invoiceNumber}</p>
+                  <p className="font-semibold text-[#EAF0FF]">{formatCharge(payment.chargedAmount, payment.chargedCurrency)} · {payment.paymentMethod || 'Online'}</p>
                   <p className="text-xs text-[#A9B4CC]">
-                    {payment.months} month{payment.months === 1 ? '' : 's'} · {formatDate(payment.periodStart)} to {formatDate(payment.periodEnd)}
+                    {payment.paidAt ? formatDate(payment.paidAt) : ''}
+                    {Number(payment.months) > 0
+                      ? ` · covers ${payment.months} month${payment.months === 1 ? '' : 's'} to ${formatDate(payment.periodEnd)}`
+                      : ' · part payment kept as credit'}
                   </p>
                 </div>
-                <div className="text-right">
-                  <p className="font-semibold text-[#EAF0FF]">{formatCharge(payment.chargedAmount, payment.chargedCurrency)}</p>
-                  <p className="text-xs capitalize text-[#A9B4CC]">{payment.status}{payment.paidAt ? ` · ${formatDate(payment.paidAt)}` : ''}</p>
-                </div>
+                {payment.receiptNumber && (
+                  <button
+                    type="button"
+                    onClick={() => { void downloadReceipt(payment.receiptNumber); }}
+                    className="rounded-full border border-white/15 px-4 py-2 text-xs font-semibold text-[#EAF0FF] transition hover:bg-white/10"
+                  >
+                    Download receipt
+                  </button>
+                )}
               </div>
             ))}
           </div>

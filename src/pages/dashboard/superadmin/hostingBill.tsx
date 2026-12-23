@@ -74,7 +74,8 @@ export const OverdueBillPopup: React.FC<{ billing: any; onClose: () => void }> =
         <p className="mt-4 text-xs font-semibold uppercase tracking-[0.28em] text-rose-200">Academy subscription overdue</p>
         <h1 className="mt-3 text-4xl font-bold text-[#EAF0FF]">{formatCharge(bill.amountOwedCharge, bill.chargeCurrency)}</h1>
         <p className="mt-2 text-sm text-[#A9B4CC]">
-          ${Number(bill.amountOwedUsd).toFixed(2)} owed for {bill.owedMonths} month{bill.owedMonths === 1 ? '' : 's'}, unpaid since {formatLagosDate(bill.paidThrough)}.
+          ${Number(bill.amountOwedUsd).toFixed(2)} owed for {bill.owedMonths} month{bill.owedMonths === 1 ? '' : 's'}, unpaid since {formatLagosDate(bill.paidThrough)}
+          {Number(bill.creditUsd || 0) > 0 ? `, after ${formatCharge(bill.creditCharge, bill.chargeCurrency)} already paid towards it` : ''}.
         </p>
         <p className="mt-4 text-sm leading-7 text-[#A9B4CC]">
           The bill keeps growing each month. If it is still unpaid on {formatLagosDate(bill.lockAt)}, this dashboard will be locked completely until it is paid.
