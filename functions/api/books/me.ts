@@ -1,4 +1,4 @@
-import { getAuthUser } from '../../_shared/auth';
+import { getAuthUser, isFullAdmin } from '../../_shared/auth';
 import { clampInt } from '../../_shared/library';
 
 interface Env {
@@ -29,16 +29,19 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (!body?.action) return bad('Action is required.');
   const bookId = Number(body.bookId) || 0;
   const uid = user.id;
+  const admin = isFullAdmin(user) ? 1 : 0;
 
   switch (body.action) {
     case 'open': {
       if (!bookId) return bad('Book id is required.');
       const ins = await db
         .prepare(
+          // Only books the reader may open: free, bought, or any book for an admin.
           `INSERT OR IGNORE INTO book_reading_progress (user_id, book_id, current_page, total_pages)
-           SELECT ?, id, 1, pages FROM books WHERE id = ? AND published = 1`,
+           SELECT ?, b.id, 1, b.pages FROM books b WHERE b.id = ? AND (b.published = 1 OR ? = 1)
+             AND (? = 1 OR b.price <= 0 OR EXISTS (SELECT 1 FROM book_purchases bp WHERE bp.user_id = ? AND bp.book_id = b.id AND bp.status = 'success'))`,
         )
-        .bind(uid, bookId)
+        .bind(uid, bookId, admin, admin, uid)
         .run();
       if (ins.meta.changes === 1) {
         await db.prepare('UPDATE books SET read_count = read_count + 1 WHERE id = ?').bind(bookId).run();
@@ -46,7 +49,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         await db.prepare("UPDATE book_reading_progress SET last_read_at = datetime('now') WHERE user_id = ? AND book_id = ?").bind(uid, bookId).run();
       }
       const progress = await db.prepare('SELECT current_page, total_pages, percent, finished_at FROM book_reading_progress WHERE user_id = ? AND book_id = ?').bind(uid, bookId).first();
-      if (!progress) return bad('Book not found.', 404);
+      if (!progress) return bad('This book needs to be bought before you can open it.', 403);
       return Response.json({ progress });
     }
 
