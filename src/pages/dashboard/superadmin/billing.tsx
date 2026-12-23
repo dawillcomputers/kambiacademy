@@ -26,10 +26,10 @@ const SuperAdminBilling: React.FC = () => {
     void load();
   }, [load]);
 
-  const downloadReceipt = async (receiptNumber: string) => {
+  const downloadReceipt = async (receiptNumber: string, format: 'jpg' | 'pdf') => {
     setError('');
     try {
-      await api.downloadSystemBillingReceipt(receiptNumber);
+      await api.downloadSystemBillingReceipt(receiptNumber, format);
     } catch (downloadError) {
       setError(downloadError instanceof Error ? downloadError.message : 'Could not download the receipt.');
     }
@@ -121,13 +121,19 @@ const SuperAdminBilling: React.FC = () => {
                   </p>
                 </div>
                 {payment.receiptNumber && (
-                  <button
-                    type="button"
-                    onClick={() => { void downloadReceipt(payment.receiptNumber); }}
-                    className="rounded-full border border-white/15 px-4 py-2 text-xs font-semibold text-[#EAF0FF] transition hover:bg-white/10"
-                  >
-                    Download receipt
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-[#A9B4CC]">Receipt</span>
+                    {(['pdf', 'jpg'] as const).map((format) => (
+                      <button
+                        key={format}
+                        type="button"
+                        onClick={() => { void downloadReceipt(payment.receiptNumber, format); }}
+                        className="rounded-full border border-white/15 px-3 py-1.5 text-xs font-semibold uppercase text-[#EAF0FF] transition hover:bg-white/10"
+                      >
+                        {format}
+                      </button>
+                    ))}
+                  </div>
                 )}
               </div>
             ))}

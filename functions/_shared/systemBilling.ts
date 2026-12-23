@@ -328,35 +328,46 @@ export async function recordManualPayment(db: D1Database, input: ManualPaymentIn
 
 const money = (amount: number, currency: string) => {
   const value = Number(amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  return `${currency === 'NGN' ? 'NGN' : 'USD'} ${value}`;
+  return currency === 'NGN' ? `\u20A6${value}` : `$${value}`;
 };
 
-const lagosDate = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Africa/Lagos' });
+// "Aug 18 - Sep 18, 2026", or with both years when they differ.
+const coverRange = (startIso: string, endIso: string) => {
+  const start = new Date(startIso);
+  const end = new Date(endIso);
+  const opts = { month: 'short', day: 'numeric', timeZone: 'Africa/Lagos' } as const;
+  const sameYear = start.getUTCFullYear() === end.getUTCFullYear();
+  const from = start.toLocaleDateString('en-US', sameYear ? opts : { ...opts, year: 'numeric' });
+  return `${from} \u2013 ${shortDate(endIso)}`;
+};
+
+const shortDate = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'Africa/Lagos' });
 
 // The facts printed on a receipt, all taken from the saved payment record.
+// The receipt picture itself is drawn in the browser (JPG or PDF download).
 export function describeReceipt(row: InvoiceRow) {
   const rate = Number(row.fx_rate || 0);
   const currency = row.charged_currency || 'USD';
   const toCharge = (usd: number) => (currency === 'NGN' && rate > 0 ? usd * rate : usd);
   const months = Number(row.months || 0);
+  const credit = Number(row.credit_added_usd || 0);
   return {
     receiptNumber: row.receipt_number || row.invoice_number,
-    issuedAt: row.paid_at || row.created_at,
-    paidAt: row.paid_at || row.created_at,
     payee: BILLING_PAYEE_NAME,
-    payer: SITE_NAME,
-    payerSite: SITE_DOMAIN,
-    description: 'Academy subscription (hosting)',
-    periodLabel: months > 0
-      ? `Covers ${months} month${months === 1 ? '' : 's'}: ${lagosDate(row.period_start)} to ${lagosDate(row.period_end)}`
-      : 'Part payment, kept as credit towards the next month',
-    amountLabel: money(row.charged_amount, currency),
-    amountUsdLabel: currency === 'NGN' ? `About ${money(row.amount_usd, 'USD')}` : money(row.amount_usd, 'USD'),
-    rateLabel: currency === 'NGN' && rate > 0 ? `At NGN ${rate.toLocaleString('en-US')} to USD 1` : null,
+    customerName: SITE_NAME,
+    website: SITE_DOMAIN,
+    paymentDate: shortDate(row.paid_at || row.created_at),
+    plan: 'Academy subscription',
+    monthsPaid: months > 0 ? `${months} month${months === 1 ? '' : 's'}` : 'None (credit only)',
+    covers: months > 0 ? coverRange(row.period_start, row.period_end) : 'Part payment held as credit',
+    paidThrough: shortDate(row.paid_through_after || row.period_end),
     method: row.payment_method || 'Online',
     reference: row.payment_reference || null,
-    creditLabel: Number(row.credit_added_usd || 0) > 0 ? `Credit kept towards the next month: ${money(toCharge(Number(row.credit_added_usd)), currency)}` : null,
-    balanceAfterLabel: money(toCharge(Number(row.balance_after_usd || 0)), currency),
-    paidThroughLabel: row.paid_through_after ? lagosDate(row.paid_through_after) : lagosDate(row.period_end),
+    totalPaid: money(row.charged_amount, currency),
+    totalPaidUsd: currency === 'NGN' ? `about $${Number(row.amount_usd || 0).toFixed(2)} at \u20A6${rate.toLocaleString('en-US')} to $1` : null,
+    balanceAfter: money(toCharge(Number(row.balance_after_usd || 0)), currency),
+    creditAfter: credit > 0 ? money(toCharge(credit), currency) : null,
   };
 }
+
+export type ReceiptFacts = ReturnType<typeof describeReceipt>;

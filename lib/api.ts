@@ -384,21 +384,12 @@ export const api = {
       body: JSON.stringify({ action: 'verify', ...data }),
     }),
 
-  // Downloads a payment receipt PDF with the super admin's sign-in.
-  downloadSystemBillingReceipt: async (receiptNumber: string) => {
-    const token = localStorage.getItem('auth_token');
-    const response = await fetch(resolveUrl(`/api/system-billing/receipt?number=${encodeURIComponent(receiptNumber)}`), {
-      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    });
-    if (!response.ok) throw new Error(await parseErrorMessage(response));
-    const url = URL.createObjectURL(await response.blob());
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${receiptNumber}.pdf`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+  // Downloads a payment receipt as JPG or PDF. The server sends the receipt
+  // facts; the picture is drawn here in the browser.
+  downloadSystemBillingReceipt: async (receiptNumber: string, format: 'jpg' | 'pdf' = 'pdf') => {
+    const { receipt } = await request<any>(`/api/system-billing/receipt?number=${encodeURIComponent(receiptNumber)}`);
+    const { saveReceipt } = await import('./receiptRender');
+    await saveReceipt(receipt, format);
   },
 
   // Invite
