@@ -1,17 +1,16 @@
 // GET /api/system-billing/receipt?number=NHR-...  -> the PDF receipt for a payment.
-// Open to the super admin, and to Ndovera Hosting with its record token.
+// Open to the super admin.
 
 import { getAuthUser } from '../../_shared/auth';
-import { hasValidRecordToken, type RecordTokenEnv } from '../../_shared/billingRecordToken';
 import { buildReceiptPdf } from '../../_shared/receiptPdf';
 import { describeReceipt, getInvoiceByReceipt } from '../../_shared/systemBilling';
 
-interface Env extends RecordTokenEnv {
+interface Env {
   DB: D1Database;
 }
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
-  const allowed = hasValidRecordToken(request, env) || (await getAuthUser(request, env.DB))?.role === 'super_admin';
+  const allowed = (await getAuthUser(request, env.DB))?.role === 'super_admin';
   if (!allowed) return Response.json({ error: 'Not allowed' }, { status: 403 });
 
   const number = new URL(request.url).searchParams.get('number') || '';

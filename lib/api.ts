@@ -384,14 +384,11 @@ export const api = {
       body: JSON.stringify({ action: 'verify', ...data }),
     }),
 
-  // Downloads a payment receipt PDF. Uses the super admin's sign-in, or Ndovera
-  // Hosting's record token when one is given.
-  downloadSystemBillingReceipt: async (receiptNumber: string, recordToken?: string) => {
+  // Downloads a payment receipt PDF with the super admin's sign-in.
+  downloadSystemBillingReceipt: async (receiptNumber: string) => {
     const token = localStorage.getItem('auth_token');
     const response = await fetch(resolveUrl(`/api/system-billing/receipt?number=${encodeURIComponent(receiptNumber)}`), {
-      headers: recordToken
-        ? { 'X-Billing-Record-Token': recordToken }
-        : { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     });
     if (!response.ok) throw new Error(await parseErrorMessage(response));
     const url = URL.createObjectURL(await response.blob());
@@ -403,16 +400,6 @@ export const api = {
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 10000);
   },
-
-  getManualBillingState: (recordToken: string) =>
-    request<any>('/api/system-billing/record', { headers: { 'X-Billing-Record-Token': recordToken } }),
-
-  recordManualBillingPayment: (recordToken: string, data: { amount: number; currency: 'NGN' | 'USD'; method: string; reference?: string; paidAt?: string }) =>
-    request<any>('/api/system-billing/record', {
-      method: 'POST',
-      headers: { 'X-Billing-Record-Token': recordToken },
-      body: JSON.stringify(data),
-    }),
 
   // Invite
   getInviteInfo: (code: string) =>

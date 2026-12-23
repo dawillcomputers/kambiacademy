@@ -294,6 +294,8 @@ export interface ManualPaymentInput {
 }
 
 // Records a payment made outside the site (bank transfer, cash and so on).
+// Kambi Academy has no screen for this: Ndovera Hosting records payments from
+// its own system once it is connected.
 // Whole months it pays for move the paid-through date on; anything short of a
 // whole month is kept as credit and taken off the balance.
 export async function recordManualPayment(db: D1Database, input: ManualPaymentInput) {
