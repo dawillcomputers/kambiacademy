@@ -99,8 +99,8 @@ async function resolveAICourseOwnerId(db: D1Database) {
   const prioritizedOwner = await db.prepare(
     `SELECT id
      FROM users
-     WHERE status = 'active' AND role IN ('super_admin', 'SOU', 'admin')
-     ORDER BY CASE role WHEN 'super_admin' THEN 1 WHEN 'SOU' THEN 2 WHEN 'admin' THEN 3 ELSE 4 END, id ASC
+     WHERE status = 'active' AND role IN ('super_admin', 'admin')
+     ORDER BY CASE role WHEN 'super_admin' THEN 1 WHEN 'admin' THEN 2 ELSE 3 END, id ASC
      LIMIT 1`,
   ).first<{ id: number }>();
 

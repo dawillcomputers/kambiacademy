@@ -4,7 +4,7 @@ import { useAuth } from '../lib/auth';
 
 const routeForRole = (role?: string): string => {
   if (role === 'bootcamp_manager') return '/manager';
-  if (role === 'super_admin' || role === 'SOU') return '/superadmin';
+  if (role === 'super_admin') return '/superadmin';
   if (role === 'admin') return '/admin';
   if (role === 'teacher' || role === 'tutor') return '/teacher';
   return '/student/bootcamp';

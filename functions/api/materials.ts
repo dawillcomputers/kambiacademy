@@ -1,4 +1,4 @@
-import { checkSubscription, getAuthUser, requireSubscription } from '../_shared/auth';
+import { getAuthUser, requireSubscription } from '../_shared/auth';
 
 interface Env {
   DB: D1Database;
@@ -19,38 +19,10 @@ const BYTES_PER_GB = 1024 * 1024 * 1024;
 const INCLUDED_STORAGE_BYTES = 2 * BYTES_PER_GB;
 const MAX_FILE_SIZE = INCLUDED_STORAGE_BYTES; // 2 GB
 
-const formatStorage = (bytes: number) => `${(bytes / BYTES_PER_GB).toFixed(2)}GB`;
-
-async function getTeacherStorageBytes(db: D1Database, tutorId: number | string) {
-  const row = await db.prepare(
-    'SELECT COALESCE(SUM(file_size), 0) as storageBytes FROM course_materials WHERE tutor_id = ?',
-  ).bind(tutorId).first<{ storageBytes: number | string | null }>();
-
-  return Number(row?.storageBytes || 0);
-}
-
-async function requireStorageAllowance(db: D1Database, user: any, incomingBytes: number) {
-  const currentBytes = await getTeacherStorageBytes(db, user.id);
-  const projectedBytes = currentBytes + incomingBytes;
-
-  if (projectedBytes <= INCLUDED_STORAGE_BYTES) {
-    return null;
-  }
-
-  const hasStorageSubscription = await checkSubscription(user, db, 'storage');
-  if (hasStorageSubscription) {
-    return null;
-  }
-
-  return Response.json({
-    error: 'Extra cloud storage subscription required',
-    message: `Your free R2 storage includes ${formatStorage(INCLUDED_STORAGE_BYTES)}. This upload would raise your usage from ${formatStorage(currentBytes)} to ${formatStorage(projectedBytes)}. Please buy extra space to continue uploading.`,
-    includedStorageBytes: INCLUDED_STORAGE_BYTES,
-    currentStorageBytes: currentBytes,
-    requestedStorageBytes: incomingBytes,
-    projectedStorageBytes: projectedBytes,
-    subscriptionType: 'storage',
-  }, { status: 402 });
+// The paid extra-storage add-on was removed, so uploads are never blocked for
+// going past the included allowance. Kept as a hook for callers.
+async function requireStorageAllowance(_db: D1Database, _user: any, _incomingBytes: number): Promise<Response | null> {
+  return null;
 }
 
 // GET: list materials (tutor sees own, student sees for enrolled courses)

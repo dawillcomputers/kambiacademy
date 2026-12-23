@@ -1,18 +1,12 @@
-// Shared billing currency + accumulate configuration, read from platform_settings.
+// Shared billing currency configuration, read from platform_settings.
 // Internal fees/accounting stay in USD; these helpers decide how the gateway
-// charge is presented (e.g. NGN at a configurable FX rate) and whether unpaid
-// superadmin cycles lock the dashboard or accumulate as a running balance.
+// charge is presented (e.g. NGN at a configurable FX rate).
 
 export type BillingCurrency = 'NGN' | 'USD';
 
 export interface BillingCurrencyConfig {
   currency: BillingCurrency;
   rate: number; // USD -> NGN
-}
-
-export interface AccumulateConfig {
-  enabled: boolean;
-  clearedThrough: string | null; // ISO date; baseline for accumulation
 }
 
 const DEFAULT_RATE = 1600;
@@ -38,14 +32,6 @@ export async function getBillingCurrencyConfig(db: D1Database): Promise<BillingC
   const parsedRate = Number(settings.usd_to_ngn_rate);
   const rate = Number.isFinite(parsedRate) && parsedRate > 0 ? parsedRate : DEFAULT_RATE;
   return { currency, rate };
-}
-
-export async function getAccumulateConfig(db: D1Database): Promise<AccumulateConfig> {
-  const settings = await readSettings(db, ['system_billing_accumulate', 'system_billing_cleared_through']);
-  return {
-    enabled: settings.system_billing_accumulate === 'true',
-    clearedThrough: settings.system_billing_cleared_through || null,
-  };
 }
 
 // Amount to charge at the gateway, in the active billing currency.

@@ -84,7 +84,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }
 
   // Promote to bootcamp_manager (unless already a higher admin role) and assign the bootcamp.
-  if (target.role !== 'super_admin' && target.role !== 'SOU' && target.role !== 'admin') {
+  if (target.role !== 'super_admin' && target.role !== 'admin') {
     await env.DB.prepare("UPDATE users SET role = 'bootcamp_manager', status = 'active' WHERE id = ?").bind(body.userId).run();
   }
   await env.DB.prepare("UPDATE bootcamps SET manager_id = ?, updated_at = datetime('now') WHERE id = ?").bind(body.userId, body.bootcampId).run();

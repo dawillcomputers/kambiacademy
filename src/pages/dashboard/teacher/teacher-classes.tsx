@@ -1,11 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
 import TeacherDashboardLayout from '../../../components/layout/TeacherDashboardLayout';
 import { api } from '../../../../lib/api';
 import { useAuth } from '../../../../lib/auth';
 import LiveClassroom from '../../../../components/LiveClassroom';
-
-const isBillingError = (msg: string) => /subscription|payment required|live class/i.test(msg);
 
 type Tab = 'classes' | 'live' | 'schedule';
 
@@ -42,7 +39,6 @@ export default function TeacherClassesPage() {
   const [tab, setTab] = useState<Tab>('classes');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const [needsLiveBilling, setNeedsLiveBilling] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<number | null>(null);
   const [copiedVal, setCopiedVal] = useState<string | null>(null);
 
@@ -96,7 +92,7 @@ export default function TeacherClassesPage() {
 
   const handleStartLive = async (c: ClassRecord) => {
     setStartingId(c.id);
-    setError(''); setMessage(''); setNeedsLiveBilling(false);
+    setError(''); setMessage('');
     try {
       const r = await api.startLiveSession(c.id, `Live: ${c.title}`);
       await load();
@@ -104,7 +100,6 @@ export default function TeacherClassesPage() {
       setActiveSessionId(r.id);
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Failed to start live session.';
-      if (isBillingError(msg)) setNeedsLiveBilling(true);
       setError(msg);
     } finally {
       setStartingId(null);
@@ -191,12 +186,6 @@ export default function TeacherClassesPage() {
 
         {message && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{message}</div>}
         {error && <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</div>}
-        {needsLiveBilling && (
-          <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 sm:flex-row sm:items-center sm:justify-between">
-            <span>Live classes need the Live Classes add-on. Activate it to start hosting.</span>
-            <Link to="/teacher/billing" className="shrink-0 rounded-lg bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700">Manage live-class billing</Link>
-          </div>
-        )}
 
         <div className="grid gap-3 sm:grid-cols-4">
           {stats.map(s => (

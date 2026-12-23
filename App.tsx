@@ -33,13 +33,11 @@ const TeacherCourses = lazy(() => import('./src/pages/dashboard/teacher/my-cours
 const TeacherClasses = lazy(() => import('./src/pages/dashboard/teacher/teacher-classes'));
 const TeacherAssignments = lazy(() => import('./src/pages/dashboard/teacher/assignments'));
 const TeacherQuizzes = lazy(() => import('./src/pages/dashboard/teacher/quizzes'));
-const TeacherSubscriptions = lazy(() => import('./src/pages/dashboard/teacher/subscriptions'));
 const TeacherWallet = lazy(() => import('./src/pages/dashboard/teacher/wallet'));
 const TeacherProfile = lazy(() => import('./src/pages/dashboard/teacher/profile'));
 const TeacherChat = lazy(() => import('./src/pages/dashboard/teacher/chat'));
 const TeacherMaterials = lazy(() => import('./src/pages/dashboard/teacher/materials'));
 const TeacherStudents = lazy(() => import('./src/pages/dashboard/teacher/students'));
-const TeacherBilling = lazy(() => import('./src/pages/dashboard/teacher/billing'));
 const TeacherSettings = lazy(() => import('./src/pages/dashboard/teacher/settings'));
 const TeacherAI = lazy(() => import('./src/pages/dashboard/teacher/ai'));
 import { api } from './lib/api';
@@ -48,7 +46,7 @@ import { useScrollReveal } from './lib/useScrollReveal';
 import { BrandingContent, SiteData } from './types';
 
 const isTeacherRole = (role?: string) => role === 'teacher' || role === 'tutor';
-const isSuperAdminConsoleRole = (role?: string) => role === 'super_admin' || role === 'SOU';
+const isSuperAdminConsoleRole = (role?: string) => role === 'super_admin';
 const isBootcampManagerRole = (role?: string) => role === 'bootcamp_manager';
 
 const fallbackBranding: BrandingContent = {
@@ -303,13 +301,13 @@ const AppShell: React.FC = () => {
             <Route path="/teacher/classes" element={<RequireTutor><TeacherClasses /></RequireTutor>} />
             <Route path="/teacher/assignments" element={<RequireTutor><TeacherAssignments /></RequireTutor>} />
             <Route path="/teacher/quizzes" element={<RequireTutor><TeacherQuizzes /></RequireTutor>} />
-            <Route path="/teacher/subscriptions" element={<RequireTutor><TeacherSubscriptions /></RequireTutor>} />
+            <Route path="/teacher/subscriptions" element={<Navigate to="/teacher" replace />} />
             <Route path="/teacher/wallet" element={<RequireTutor><TeacherWallet /></RequireTutor>} />
             <Route path="/teacher/profile" element={<RequireTutor><TeacherProfile /></RequireTutor>} />
             <Route path="/teacher/chat" element={<RequireTutor><TeacherChat /></RequireTutor>} />
             <Route path="/teacher/materials" element={<RequireTutor><TeacherMaterials /></RequireTutor>} />
             <Route path="/teacher/students" element={<RequireTutor><TeacherStudents /></RequireTutor>} />
-            <Route path="/teacher/billing" element={<RequireTutor><TeacherBilling /></RequireTutor>} />
+            <Route path="/teacher/billing" element={<Navigate to="/teacher" replace />} />
             <Route path="/teacher/settings" element={<RequireTutor><TeacherSettings /></RequireTutor>} />
             <Route path="/teacher/ai" element={<RequireTutor><TeacherAI /></RequireTutor>} />
             <Route path="/teacher/ai-courses" element={<RequireTutor><Navigate to="/teacher/ai" replace /></RequireTutor>} />
@@ -362,13 +360,13 @@ const AppShell: React.FC = () => {
               <Route path="/teacher/classes" element={<RequireTutor><TeacherClasses /></RequireTutor>} />
               <Route path="/teacher/assignments" element={<RequireTutor><TeacherAssignments /></RequireTutor>} />
               <Route path="/teacher/quizzes" element={<RequireTutor><TeacherQuizzes /></RequireTutor>} />
-              <Route path="/teacher/subscriptions" element={<RequireTutor><TeacherSubscriptions /></RequireTutor>} />
+              <Route path="/teacher/subscriptions" element={<Navigate to="/teacher" replace />} />
               <Route path="/teacher/wallet" element={<RequireTutor><TeacherWallet /></RequireTutor>} />
               <Route path="/teacher/profile" element={<RequireTutor><TeacherProfile /></RequireTutor>} />
               <Route path="/teacher/chat" element={<RequireTutor><TeacherChat /></RequireTutor>} />
               <Route path="/teacher/materials" element={<RequireTutor><TeacherMaterials /></RequireTutor>} />
               <Route path="/teacher/students" element={<RequireTutor><TeacherStudents /></RequireTutor>} />
-              <Route path="/teacher/billing" element={<RequireTutor><TeacherBilling /></RequireTutor>} />
+              <Route path="/teacher/billing" element={<Navigate to="/teacher" replace />} />
               <Route path="/teacher/settings" element={<RequireTutor><TeacherSettings /></RequireTutor>} />
               <Route path="/teacher/ai" element={<RequireTutor><TeacherAI /></RequireTutor>} />
               <Route path="/teacher/ai-courses" element={<RequireTutor><Navigate to="/teacher/ai" replace /></RequireTutor>} />

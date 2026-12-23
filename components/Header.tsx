@@ -56,7 +56,7 @@ const Header: React.FC<HeaderProps> = ({ branding }) => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const { user, logout } = useAuth();
   const navigate = useNavigate();
-  const dashboardPath = user?.role === 'super_admin' || user?.role === 'SOU'
+  const dashboardPath = user?.role === 'super_admin'
     ? '/superadmin'
     : user?.role === 'admin'
       ? '/admin'

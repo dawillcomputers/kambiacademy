@@ -183,7 +183,7 @@ const SuperAdminUsers: React.FC = () => {
                           </button>
                         )}
 
-                        {u.status === 'active' && u.role !== 'super_admin' && u.role !== 'SOU' && (
+                        {u.status === 'active' && u.role !== 'super_admin' && (
                           <button
                             type="button"
                             onClick={() => handleUserAction(u.id, 'suspend')}

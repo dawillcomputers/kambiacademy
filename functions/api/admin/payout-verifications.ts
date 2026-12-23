@@ -5,7 +5,7 @@ interface Env {
   DB: D1Database;
 }
 
-const isSuperAdminConsoleUser = (role?: string) => role === 'super_admin' || role === 'SOU';
+const isSuperAdminConsoleUser = (role?: string) => role === 'super_admin';
 
 async function buildVerificationQueue(db: D1Database) {
   const teachers = await db.prepare(`

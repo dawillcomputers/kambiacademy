@@ -258,7 +258,7 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env }) => {
 async function resolveManager(db: D1Database, email: string): Promise<number | null> {
   const row = await db.prepare('SELECT id, role FROM users WHERE email = ?').bind(email).first<{ id: number; role: string }>();
   if (!row) return null;
-  if (row.role !== 'bootcamp_manager' && row.role !== 'super_admin' && row.role !== 'SOU') {
+  if (row.role !== 'bootcamp_manager' && row.role !== 'super_admin') {
     await db.prepare("UPDATE users SET role = 'bootcamp_manager', status = 'active' WHERE id = ?").bind(row.id).run();
   }
   return Number(row.id);

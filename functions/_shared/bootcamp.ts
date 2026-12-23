@@ -7,7 +7,7 @@ export interface BootcampUser {
 }
 
 export const isSuperAdminRole = (user: BootcampUser | null | undefined): boolean =>
-  user?.role === 'super_admin' || user?.role === 'SOU';
+  user?.role === 'super_admin';
 
 export const isBootcampManagerRole = (user: BootcampUser | null | undefined): boolean =>
   user?.role === 'bootcamp_manager';
