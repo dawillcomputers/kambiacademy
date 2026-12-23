@@ -31,11 +31,6 @@ const suggestionMap: Record<string, string[]> = {
     'Give me a revenue snapshot',
     'Show system status',
   ],
-  SOU: [
-    'Summarize payout blockers for teachers',
-    'Give me a revenue snapshot',
-    'Show system status',
-  ],
 };
 
 const welcomeByRole = (role?: string) => {
@@ -47,7 +42,7 @@ const welcomeByRole = (role?: string) => {
     return 'Kambi AI can help you choose courses, plan study time, and understand enrollment or payment steps.';
   }
 
-  if (role === 'admin' || role === 'super_admin' || role === 'SOU') {
+  if (role === 'admin' || role === 'super_admin') {
     return 'Kambi AI can summarize platform activity, finance health, payout blockers, and admin workflows.';
   }
 

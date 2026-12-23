@@ -350,82 +350,24 @@ export const api = {
       body: JSON.stringify(data),
     }),
 
-  // Tutor subscriptions and billing
+  // Subscriptions were removed. Only the super admin hosting bill remains,
+  // paid to Ndovera Hosting.
   getTeacherSubscription: () =>
-    request<{ platform: any; liveClass: any; storage: any }>('/api/subscriptions?action=current'),
+    request<{ platform: any; liveClass: any; storage: any; superAdminBilling: any }>('/api/subscriptions?action=current'),
 
-  createTeacherSubscription: (planType: string, subscriptionType: 'platform' | 'liveClass' | 'live_class' | 'storage' = 'platform', paymentGateway?: string) =>
-    request<any>('/api/subscriptions', {
+  getSystemBilling: () =>
+    request<any>('/api/system-billing'),
+
+  startSystemBillingCheckout: (plan: 'monthly' | 'quarterly' | 'yearly' | 'balance') =>
+    request<any>('/api/system-billing', {
       method: 'POST',
-      body: JSON.stringify({ planType, subscriptionType, paymentGateway }),
+      body: JSON.stringify({ action: 'checkout', plan }),
     }),
 
-  createTeacherSubscriptionBundle: (items: Array<{ subscriptionType: 'platform' | 'liveClass' | 'live_class' | 'storage'; planType: 'monthly' | 'yearly' }>) =>
-    request<any>('/api/subscriptions', {
+  verifySystemBillingPayment: (data: { transactionRef: string; flutterwaveTransactionId?: string }) =>
+    request<any>('/api/system-billing', {
       method: 'POST',
-      body: JSON.stringify({
-        action: 'bundleCheckout',
-        items,
-      }),
-    }),
-
-  adminGrantSystemSubscription: (planType: 'monthly' | 'yearly') =>
-    request<any>('/api/subscriptions', {
-      method: 'POST',
-      body: JSON.stringify({
-        action: 'manualGrantSystemAccess',
-        planType,
-      }),
-    }),
-
-  adminClearPeriodDues: (planType: 'monthly' | 'yearly' = 'monthly') =>
-    request<any>('/api/subscriptions', {
-      method: 'POST',
-      body: JSON.stringify({ action: 'clearPeriodDues', planType }),
-    }),
-
-  adminSetBillingAccumulate: (enabled: boolean) =>
-    request<any>('/api/subscriptions', {
-      method: 'POST',
-      body: JSON.stringify({ action: 'setBillingAccumulate', enabled }),
-    }),
-
-  verifyTeacherSubscriptionPayment: (data: {
-    subscriptionId: string;
-    transactionRef: string;
-    flutterwaveTransactionId?: string;
-    status?: string;
-    subscriptionType?: 'platform' | 'liveClass' | 'storage' | 'live_class';
-  }) =>
-    request<any>('/api/subscriptions', {
-      method: 'POST',
-      body: JSON.stringify({
-        action: 'verify',
-        ...data,
-      }),
-    }),
-
-  verifyTeacherSubscriptionBundlePayment: (data: {
-    items: Array<{ subscriptionId: string; subscriptionType: 'platform' | 'liveClass' | 'storage' | 'live_class' }>;
-    transactionRef: string;
-    flutterwaveTransactionId?: string;
-    status?: string;
-  }) =>
-    request<any>('/api/subscriptions', {
-      method: 'POST',
-      body: JSON.stringify({
-        action: 'verifyBundle',
-        ...data,
-      }),
-    }),
-
-  getTeacherSubscriptionHistory: (subscriptionType: 'platform' | 'liveClass' | 'live_class' | 'storage' = 'platform') =>
-    request<any>(`/api/subscriptions?action=history&type=${subscriptionType}`),
-
-  cancelTeacherSubscription: (subscriptionId: string, subscriptionType: 'platform' | 'liveClass' | 'live_class' | 'storage' = 'platform') =>
-    request<any>('/api/subscriptions', {
-      method: 'PATCH',
-      body: JSON.stringify({ subscriptionId, subscriptionType }),
+      body: JSON.stringify({ action: 'verify', ...data }),
     }),
 
   // Invite

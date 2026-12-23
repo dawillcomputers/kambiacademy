@@ -32,7 +32,6 @@ const buildTeacherMenu = () => [
   { name: 'Chat', path: '/teacher/chat', icon: '💬' },
   { name: 'Assignments', path: '/teacher/assignments', icon: '📝' },
   { name: 'Quizzes', path: '/teacher/quizzes', icon: '📋' },
-  { name: 'Subscriptions', path: '/teacher/subscriptions', icon: '💳' },
   { name: 'Wallet', path: '/teacher/wallet', icon: '💰' },
   { name: 'Profile', path: '/teacher/profile', icon: '👤' },
 ];

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import { api } from '../lib/api';
@@ -43,28 +43,11 @@ interface CertificateRecord {
   uploaded_by_name: string;
 }
 
-type Tab = 'overview' | 'users' | 'courses' | 'certificates' | 'complaints' | 'settings' | 'audit-log' | 'subscription';
+type Tab = 'overview' | 'users' | 'courses' | 'certificates' | 'complaints' | 'settings' | 'audit-log';
 
 interface AuditLogEntry {
   id: number; user_name: string; changed_by_name: string; old_role: string; new_role: string; reason: string; created_at: string;
 }
-
-type AdminSubscriptionType = 'platform' | 'storage' | 'liveClass';
-
-interface AdminDueItem {
-  key: AdminSubscriptionType;
-  label: string;
-  amount: number;
-  icon: string;
-  tone: string;
-  planType: 'monthly' | 'yearly';
-}
-
-const subscriptionPresentation: Record<AdminSubscriptionType, { label: string; icon: string; monthly: number; yearly: number }> = {
-  platform: { label: 'Main Subscription', icon: '🧭', monthly: 9, yearly: 100 },
-  storage: { label: 'Storage Add-on', icon: '☁️', monthly: 2, yearly: 24 },
-  liveClass: { label: 'Live Classes Add-on', icon: '🎥', monthly: 2, yearly: 24 },
-};
 
 const statToneStyles: Record<string, string> = {
   indigo: 'from-indigo-100 via-indigo-50 to-white border-indigo-200 text-indigo-950',
@@ -99,18 +82,6 @@ const AdminPanel: React.FC = () => {
   const [error, setError] = useState('');
   const [actionMsg, setActionMsg] = useState('');
 
-  // Subscription state
-  const [subscriptions, setSubscriptions] = useState<any>(null);
-  const [subscriptionLoading, setSubscriptionLoading] = useState(false);
-  const [selectedSubscriptionType, setSelectedSubscriptionType] = useState<AdminSubscriptionType>('platform');
-  const [selectedPlans, setSelectedPlans] = useState<Record<AdminSubscriptionType, 'monthly' | 'yearly'>>({
-    platform: 'monthly',
-    storage: 'monthly',
-    liveClass: 'monthly',
-  });
-  const [selectedBundleItems, setSelectedBundleItems] = useState<Partial<Record<AdminSubscriptionType, boolean>>>({});
-  const [subscriptionHistory, setSubscriptionHistory] = useState<any[]>([]);
-
   // Role change modal
   const [roleChangeTarget, setRoleChangeTarget] = useState<ManagedUser | null>(null);
   const [roleChangeNewRole, setRoleChangeNewRole] = useState('');
@@ -131,9 +102,6 @@ const AdminPanel: React.FC = () => {
       .then(setStats)
       .catch((err: any) => setError(err.message))
       .finally(() => setLoading(false));
-    api.getTeacherSubscription()
-      .then((d) => setSubscriptions(d))
-      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -142,65 +110,7 @@ const AdminPanel: React.FC = () => {
     if (tab === 'settings') api.adminGetSettings().then((d) => setSettings(d.settings)).catch(() => {});
     if (tab === 'audit-log') api.getAuditLog().then((d) => setAuditLog(d.log)).catch(() => {});
     if (tab === 'complaints') api.adminGetComplaints().then((d) => setComplaints(d.complaints)).catch(() => {});
-    if (tab === 'subscription') {
-      setSubscriptionLoading(true);
-      api.getTeacherSubscription()
-        .then((d) => setSubscriptions(d))
-        .catch((error) => setActionMsg(error.message || String(error)))
-        .finally(() => setSubscriptionLoading(false));
-    }
   }, [tab]);
-
-  // Separate effect for subscription history to avoid dependency issues
-  useEffect(() => {
-    if (tab === 'subscription') {
-      api.getTeacherSubscriptionHistory(selectedSubscriptionType)
-        .then((d) => setSubscriptionHistory(d.payments || []))
-        .catch(() => {});
-    }
-  }, [tab, selectedSubscriptionType]);
-
-  const resolveSubscriptionState = (type: AdminSubscriptionType) => {
-    if (type === 'platform') {
-      return subscriptions?.platform;
-    }
-
-    if (type === 'storage') {
-      return subscriptions?.storage;
-    }
-
-    return subscriptions?.liveClass;
-  };
-
-  const dueSubscriptionItems = useMemo<AdminDueItem[]>(() => {
-    if (!subscriptions) {
-      return [];
-    }
-
-    const items: AdminDueItem[] = [];
-    (['platform'] as AdminSubscriptionType[]).forEach((type) => {
-      const state = resolveSubscriptionState(type);
-      if (!state?.requiresSubscription || state?.hasActiveSubscription) {
-        return;
-      }
-
-      const planType = selectedPlans[type];
-      const meta = subscriptionPresentation[type];
-      items.push({
-        key: type,
-        label: meta.label,
-        amount: state?.fees?.[planType] ?? meta[planType],
-        icon: meta.icon,
-        tone: type === 'platform' ? 'amber' : type === 'storage' ? 'sky' : 'rose',
-        planType,
-      });
-    });
-
-    return items;
-  }, [selectedPlans, subscriptions]);
-
-  const selectedDueItems = dueSubscriptionItems.filter((item) => selectedBundleItems[item.key] ?? true);
-  const selectedDueAmount = selectedDueItems.reduce((sum, item) => sum + item.amount, 0);
 
   const doAction = async (userId: number, action: string, extra?: any) => {
     setActionMsg('');
@@ -246,41 +156,6 @@ const AdminPanel: React.FC = () => {
       setSettings((s) => ({ ...s, [key]: value }));
       setActionMsg('Setting saved.');
     } catch (e: any) { setActionMsg(e.message); }
-  };
-
-  const handleSubscribe = async (overrideType?: AdminSubscriptionType) => {
-    setActionMsg('');
-    const effectiveType = overrideType || selectedSubscriptionType;
-    try {
-      const res = await api.createTeacherSubscription(selectedPlans[effectiveType], effectiveType);
-      setActionMsg(`${subscriptionPresentation[effectiveType].label} checkout created successfully. Redirecting to Flutterwave Live...`);
-      if (res.payment_url) {
-        window.location.href = res.payment_url;
-      }
-    } catch (e: any) {
-      setActionMsg(e.message || 'Failed to create subscription');
-    }
-  };
-
-  const handleBundleSubscribe = async () => {
-    if (!selectedDueItems.length) {
-      setActionMsg('Select at least one due item to continue.');
-      return;
-    }
-
-    setActionMsg('');
-    try {
-      const response = await api.createTeacherSubscriptionBundle(selectedDueItems.map((item) => ({
-        subscriptionType: item.key,
-        planType: item.planType,
-      })));
-      setActionMsg(`Combined checkout created for ${selectedDueItems.length} selected item${selectedDueItems.length === 1 ? '' : 's'}. Redirecting to Flutterwave Live...`);
-      if (response.payment_url) {
-        window.location.href = response.payment_url;
-      }
-    } catch (error: any) {
-      setActionMsg(error.message || 'Failed to create combined checkout.');
-    }
   };
 
   const handleChangePassword = async () => {
@@ -342,11 +217,8 @@ const AdminPanel: React.FC = () => {
     { key: 'complaints', label: 'Complaints' },
     { key: 'audit-log', label: 'Audit Log' },
     { key: 'settings', label: 'Settings' },
-    { key: 'subscription', label: 'Subscription' },
   ];
 
-  const selectedSubscriptionState = resolveSubscriptionState(selectedSubscriptionType);
-  const selectedSubscriptionMeta = subscriptionPresentation[selectedSubscriptionType];
 
   return (
     <div className="flex min-h-screen bg-slate-50 overflow-hidden">
@@ -399,7 +271,6 @@ const AdminPanel: React.FC = () => {
               <StatCard label="Course Likes" value={stats.totalLikes} icon="❤️" tone="rose" detail="Learner likes across tracked course pages" />
               <StatCard label="Contact Forms" value={stats.totalContacts} icon="✉️" tone="amber" detail="Inbound contact forms submitted by visitors" />
               <StatCard label="Tutor Applications" value={stats.totalTutorApps} icon="🧑‍🏫" tone="sky" detail="Applications waiting in the tutor funnel" />
-              <StatCard label="Payments Due" value={`$${stats.pendingPaymentsDueAmount.toLocaleString()}`} icon="💳" tone="emerald" detail={`${stats.pendingPaymentsDueCount} pending subscription payment${stats.pendingPaymentsDueCount === 1 ? '' : 's'} awaiting completion`} />
             </div>
           </section>
 
@@ -787,200 +658,6 @@ const AdminPanel: React.FC = () => {
       )}
 
       {/* SUBSCRIPTION TAB */}
-      {tab === 'subscription' && (
-        <section className="rounded-[32px] border border-white/70 bg-white px-6 py-8 shadow-lg">
-          <p className="text-xs font-semibold uppercase tracking-[0.32em] text-slate-500">Subscription Management</p>
-          <h2 className="mt-2 font-display text-2xl font-bold text-slate-950">Admin Main Subscription</h2>
-
-          {subscriptionLoading ? (
-            <div className="mt-6 flex items-center justify-center py-8">
-              <div className="text-sm text-slate-500">Loading subscription status...</div>
-            </div>
-          ) : (
-            <div className="mt-6 space-y-6">
-              {dueSubscriptionItems.length > 0 && (
-                <div className="rounded-2xl border border-white/70 bg-white/85 px-6 py-5 shadow-sm">
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                      <h3 className="font-semibold text-slate-900">Payments Due</h3>
-                      <p className="mt-1 text-sm text-slate-500">The admin dashboard is covered by one main subscription.</p>
-                    </div>
-                    <div className="rounded-full bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-700">
-                      Amount due: ${selectedDueAmount.toFixed(2)}
-                    </div>
-                  </div>
-
-                  <div className="mt-5 grid gap-4 xl:grid-cols-1">
-                    {dueSubscriptionItems.map((item) => (
-                      <div key={item.key} className="rounded-2xl border border-slate-200 bg-white px-4 py-4 shadow-sm">
-                        <div className="mt-4 flex items-start justify-between gap-3">
-                          <div>
-                            <p className="text-2xl">{item.icon}</p>
-                            <h4 className="mt-2 font-semibold text-slate-900">{item.label}</h4>
-                            <p className="mt-2 text-2xl font-bold text-slate-950">${item.amount.toFixed(2)}</p>
-                          </div>
-                          <select
-                            value={selectedPlans[item.key]}
-                            onChange={(event) => setSelectedPlans((current) => ({
-                              ...current,
-                              [item.key]: event.target.value as 'monthly' | 'yearly',
-                            }))}
-                            className="rounded-full border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700"
-                          >
-                            <option value="monthly">Monthly</option>
-                            <option value="yearly">Yearly</option>
-                          </select>
-                        </div>
-                        <button
-                          onClick={() => {
-                            setSelectedSubscriptionType(item.key);
-                            void handleSubscribe(item.key);
-                          }}
-                          className="mt-4 w-full rounded-full bg-slate-950 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
-                        >
-                          Pay main subscription
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Subscription Type Selector */}
-              <div className="rounded-2xl border border-white/70 bg-white/85 px-6 py-5 shadow-sm">
-                <h3 className="font-semibold text-slate-900 mb-4">Subscription</h3>
-                <div className="flex flex-wrap gap-4">
-                  <button
-                    onClick={() => setSelectedSubscriptionType('platform')}
-                    className={`px-4 py-2 rounded-lg text-sm font-medium ${
-                      selectedSubscriptionType === 'platform'
-                        ? 'bg-indigo-600 text-white'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                    }`}
-                  >
-                    Main Subscription ($9/month)
-                  </button>
-                </div>
-              </div>
-
-              {/* Current Subscription Status */}
-              <div className="rounded-2xl border border-white/70 bg-white/85 px-6 py-5 shadow-sm">
-                <h3 className="font-semibold text-slate-900 mb-4">
-                  Current {selectedSubscriptionMeta.label} Subscription
-                </h3>
-                {selectedSubscriptionState?.subscription ? (
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-slate-600">Status:</span>
-                      <span className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                        selectedSubscriptionState.subscription.status === 'active' ? 'bg-green-100 text-green-700' :
-                        selectedSubscriptionState.subscription.status === 'expired' ? 'bg-red-100 text-red-700' :
-                        'bg-yellow-100 text-yellow-700'
-                      }`}>
-                        {selectedSubscriptionState.subscription.status}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-slate-600">Plan:</span>
-                      <span className="font-medium text-slate-900">
-                        {selectedSubscriptionState.subscription.planType}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-slate-600">Expires:</span>
-                      <span className="font-medium text-slate-900">
-                        {new Date(selectedSubscriptionState.subscription.endDate).toLocaleDateString()}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-slate-600">Payment Method:</span>
-                      <span className="font-medium text-slate-900">
-                        {selectedSubscriptionState.subscription.paymentGateway}
-                      </span>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="text-center py-8">
-                    <p className="text-sm text-slate-500 mb-4">
-                      No active {selectedSubscriptionMeta.label.toLowerCase()} subscription found
-                    </p>
-                    {selectedSubscriptionState?.requiresSubscription && (
-                      <button
-                        onClick={() => {
-                          setSelectedPlans((current) => ({ ...current, [selectedSubscriptionType]: 'monthly' }));
-                          void handleSubscribe();
-                        }}
-                        className="rounded-full bg-indigo-600 px-6 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
-                        Subscribe Now
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* Subscription Plans */}
-              <div className="rounded-2xl border border-white/70 bg-white/85 px-6 py-5 shadow-sm">
-                <h3 className="font-semibold text-slate-900 mb-4">Available Plans</h3>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="rounded-xl border border-slate-200 p-4">
-                    <h4 className="font-semibold text-slate-900">Monthly Plan</h4>
-                    <p className="text-2xl font-bold text-indigo-600 mt-1">
-                      ${selectedSubscriptionState?.fees?.monthly ?? selectedSubscriptionMeta.monthly}
-                      <span className="text-sm font-normal text-slate-500">/month</span>
-                    </p>
-                    <button
-                      onClick={() => {
-                        setSelectedPlans((current) => ({ ...current, [selectedSubscriptionType]: 'monthly' }));
-                        void handleSubscribe();
-                      }}
-                      className="mt-3 w-full rounded-full bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
-                      Subscribe Monthly
-                    </button>
-                  </div>
-                  <div className="rounded-xl border border-slate-200 p-4">
-                    <h4 className="font-semibold text-slate-900">Yearly Plan</h4>
-                    <p className="text-2xl font-bold text-indigo-600 mt-1">
-                      ${selectedSubscriptionState?.fees?.yearly ?? selectedSubscriptionMeta.yearly}
-                      <span className="text-sm font-normal text-slate-500">/year</span>
-                    </p>
-                    <button
-                      onClick={() => {
-                        setSelectedPlans((current) => ({ ...current, [selectedSubscriptionType]: 'yearly' }));
-                        void handleSubscribe();
-                      }}
-                      className="mt-3 w-full rounded-full bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
-                      Subscribe Yearly
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Payment History */}
-              <div className="rounded-2xl border border-white/70 bg-white/85 px-6 py-5 shadow-sm">
-                <h3 className="font-semibold text-slate-900 mb-4">Payment History</h3>
-                {subscriptionHistory.length === 0 ? (
-                  <p className="text-sm text-slate-400">No payment history available.</p>
-                ) : (
-                  <div className="space-y-3">
-                    {subscriptionHistory.map((payment, i) => (
-                      <div key={i} className="flex items-center justify-between rounded-xl border border-slate-100 bg-white px-4 py-3">
-                        <div>
-                          <p className="font-medium text-slate-900">{payment.planType} Plan</p>
-                          <p className="text-sm text-slate-500">{new Date(payment.createdAt || payment.paymentDate).toLocaleDateString()}</p>
-                        </div>
-                        <div className="text-right">
-                          <p className="font-semibold text-emerald-600">${payment.amount}</p>
-                          <p className="text-xs text-slate-400">{payment.paymentGateway}</p>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </section>
-      )}
 
       {/* ROLE CHANGE MODAL */}
       {roleChangeTarget && (

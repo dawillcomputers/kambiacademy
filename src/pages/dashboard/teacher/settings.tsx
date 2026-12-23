@@ -1,16 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
 import TeacherDashboardLayout from '../../../components/layout/TeacherDashboardLayout';
 import { api } from '../../../../lib/api';
 import { useAuth } from '../../../../lib/auth';
-
-const badgeStyles: Record<string, string> = {
-  active: 'bg-emerald-100 text-emerald-700',
-  pending: 'bg-amber-100 text-amber-700',
-  inactive: 'bg-slate-100 text-slate-600',
-  cancelled: 'bg-rose-100 text-rose-700',
-  expired: 'bg-rose-100 text-rose-700',
-};
 
 export default function TeacherSettings() {
   const { refreshUser } = useAuth();
@@ -96,24 +87,6 @@ export default function TeacherSettings() {
       cancelled = true;
     };
   }, []);
-
-  const subscriptions = useMemo(() => {
-    if (!overview?.subscriptions) {
-      return [] as Array<{ key: string; label: string; status: string; plan: string; active: boolean }>;
-    }
-
-    return [
-      { key: 'platform', data: overview.subscriptions.platform },
-      { key: 'storage', data: overview.subscriptions.storage },
-      { key: 'liveClass', data: overview.subscriptions.liveClass },
-    ].map((entry) => ({
-      key: entry.key,
-      label: entry.data?.label || entry.key,
-      status: entry.data?.subscription?.status || (entry.data?.hasActiveSubscription ? 'active' : entry.data?.pendingPayments?.length ? 'pending' : 'inactive'),
-      plan: entry.data?.subscription?.planType || 'not set',
-      active: Boolean(entry.data?.hasActiveSubscription),
-    }));
-  }, [overview]);
 
   const handleChange = (field: keyof typeof form, value: string) => {
     setForm((current) => ({ ...current, [field]: value }));
@@ -325,39 +298,6 @@ export default function TeacherSettings() {
                     </div>
                   </div>
                   <p className="mt-4 text-sm leading-6 text-slate-600">{form.bio || 'Your teacher bio will appear here once you add it.'}</p>
-                </div>
-              </div>
-
-              <div className="rounded-[28px] border border-slate-200 bg-white px-6 py-6 shadow-lg shadow-slate-200/60">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-[0.28em] text-slate-500">Service Status</p>
-                    <h2 className="mt-2 text-2xl font-bold text-slate-950">Teacher access services</h2>
-                  </div>
-                  <Link to="/teacher/billing" className="rounded-full border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
-                    Open billing
-                  </Link>
-                </div>
-
-                <div className="mt-5 space-y-3">
-                  {subscriptions.map((subscription) => (
-                    <div key={subscription.key} className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-4">
-                      <div className="flex items-center justify-between gap-3">
-                        <div>
-                          <p className="font-semibold text-slate-900">{subscription.label}</p>
-                          <p className="mt-1 text-sm text-slate-500">Plan: {subscription.plan}</p>
-                        </div>
-                        <span className={`rounded-full px-3 py-1 text-xs font-semibold ${badgeStyles[subscription.status] || badgeStyles.inactive}`}>
-                          {subscription.status}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                  {!subscriptions.length && (
-                    <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-sm text-slate-500">
-                      No subscription data is available yet.
-                    </div>
-                  )}
                 </div>
               </div>
 

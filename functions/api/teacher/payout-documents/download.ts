@@ -25,7 +25,7 @@ async function getUser(request: Request, db: D1Database) {
   `).bind(token).first<any>();
 }
 
-const isSuperAdminConsoleUser = (role?: string) => role === 'super_admin' || role === 'SOU';
+const isSuperAdminConsoleUser = (role?: string) => role === 'super_admin';
 const isTeacherUser = (role?: string) => role === 'teacher' || role === 'tutor';
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {

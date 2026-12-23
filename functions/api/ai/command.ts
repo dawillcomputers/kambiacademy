@@ -27,7 +27,7 @@ const quickSuggestions: Record<string, string[]> = {
   teacher: [
     'Ask how to unlock payouts',
     'Ask for course ideas',
-    'Ask how billing and subscriptions work',
+    'Ask how payouts and KYC work',
   ],
   admin: [
     'Ask for a revenue snapshot',
@@ -35,11 +35,6 @@ const quickSuggestions: Record<string, string[]> = {
     'Ask for system status',
   ],
   super_admin: [
-    'Ask for system status',
-    'Ask for payout blockers',
-    'Ask for revenue report',
-  ],
-  SOU: [
     'Ask for system status',
     'Ask for payout blockers',
     'Ask for revenue report',
@@ -59,10 +54,10 @@ function resolveRoleCapabilities(role?: string) {
   }
 
   if (isTeacherRole(role)) {
-    return 'You help teachers with course creation, student management, billing, subscriptions, payouts, and KYC requirements.';
+    return 'You help teachers with course creation, student management, payouts, and KYC requirements.';
   }
 
-  if (role === 'admin' || role === 'super_admin' || role === 'SOU') {
+  if (role === 'admin' || role === 'super_admin') {
     return 'You help platform operators with finance visibility, payout review workflows, user operations, and system health.';
   }
 
@@ -195,7 +190,7 @@ function fallbackAssistantReply(command: string, role?: string) {
   return role === 'student'
     ? 'Ask about courses, study plans, live classes, or payment verification and I will guide you through the next step.'
     : isTeacherRole(role)
-      ? 'Ask about teaching workflows, subscriptions, payouts, KYC review, or course ideas and I will point you to the right action.'
+      ? 'Ask about teaching workflows, payouts, KYC review, or course ideas and I will point you to the right action.'
       : 'Ask about platform activity, finance, payout reviews, or system health and I will summarize the next action to take.';
 }
 
@@ -210,16 +205,8 @@ function deriveUpgradeSuggestions(role: string, command: string, history: Assist
   const text = `${history.map((entry) => entry.content).join(' ')} ${command}`.toLowerCase();
   const suggestions: string[] = [];
 
-  if (isTeacherRole(role) && /(upload|storage|material|file|resource|document|recording)/.test(text)) {
-    suggestions.push('Storage Add-on: $2 monthly or $24 yearly for hosted files and teaching materials.');
-  }
-
-  if (isTeacherRole(role) && /(live class|live session|zoom|video|stream|broadcast|teach live|hours)/.test(text)) {
-    suggestions.push('Live Classes Add-on: $2 monthly or $24 yearly for realtime teaching tools.');
-  }
-
-  if ((role === 'admin' || role === 'super_admin' || role === 'SOU') && /(billing|renew|subscription|locked|approval|approve|course|user)/.test(text)) {
-    suggestions.push('Main Subscription: $9 monthly or $100 yearly keeps the admin console covered for the current billing cycle.');
+  if (role === 'super_admin' && /(billing|renew|subscription|locked|hosting|pay)/.test(text)) {
+    suggestions.push('Hosting bill: it grows by $9 a month from the last payment and can be paid monthly, quarterly or yearly to Ndovera Hosting on the Billing page. Unpaid after 31 December 2027, the super admin dashboard locks until it is paid.');
   }
 
   return Array.from(new Set(suggestions)).slice(0, 3);
@@ -233,7 +220,7 @@ async function createAssistantReply(env: Env, user: { role: string; name: string
     'You are backed by the platform system AI keys and may answer any legitimate user question directly and helpfully.',
     'Keep answers concise, concrete, and operational. Avoid fluff. If you mention platform workflows, use the current dashboard names when possible.',
     'Only mention upgrade suggestions when they are relevant to the user intent or recent chat history.',
-    'Current upgrade catalog: Main Subscription is $9 monthly or $100 yearly for admin and superadmin billing coverage. Teacher add-ons are optional: Storage Add-on is $2 monthly or $24 yearly, and Live Classes Add-on is $2 monthly or $24 yearly.',
+    'Billing facts: students, teachers and admins pay no subscription; storage and live classes are included for everyone. Only the super admin has a hosting bill, paid to Ndovera Hosting.',
     `Current user role: ${user.role}`,
     history.length ? `Recent chat context:\n${summarizeHistory(history)}` : 'Recent chat context: none',
     upgradeSuggestions.length ? `Relevant upgrade suggestions:\n- ${upgradeSuggestions.join('\n- ')}` : 'Relevant upgrade suggestions: none',

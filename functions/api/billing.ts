@@ -1,60 +1,19 @@
-import { getAuthUser, getSuperAdminBillingStatus, isFullAdmin, isSystemOverride, resolveSystemBillingUser } from '../_shared/auth';
+import { getAuthUser, getSuperAdminBillingStatus, isFullAdmin } from '../_shared/auth';
 import { getDefaultLiveHoursPolicy, getTeacherLiveHoursUsage } from '../_shared/liveUsage';
 
 interface Env {
   DB: D1Database;
 }
 
-type BillingServiceKey = 'platform' | 'storage' | 'live_class';
-
-const BILLING_START_DATE = '2026-05-01T00:00:00.000Z';
 const BYTES_PER_GB = 1024 * 1024 * 1024;
 const AVERAGE_VIDEO_GB_PER_LIVE_SESSION = 1.8;
-const SYSTEM_BASE_LIVE_HOURS = 16;
-const SYSTEM_PREPAID_HOURS_KEY = 'system_live_hours_prepaid_balance';
-const SYSTEM_LIVE_HOURS_ALLOCATION_PREFIX = 'system_live_hours_allocation:';
 
+// Subscriptions and add-ons (storage, live classes, recording, extra hours and
+// so on) were removed. The only bill left is the super admin hosting bill,
+// served by /api/system-billing.
 const BILLING_CATALOG = {
-  services: [
-    {
-      key: 'platform',
-      label: 'Main Subscription',
-      monthly: 9,
-      yearly: 100,
-      description: 'Single subscription that keeps the admin billing cycle active.',
-      unlocks: ['Admin and superadmin billing coverage'],
-      enforcedOn: ['Admin and superadmin platform access'],
-      requiredForSystemBase: true,
-    },
-    {
-      key: 'storage',
-      label: 'Storage Add-on',
-      monthly: 2,
-      yearly: 24,
-      description: 'Optional storage add-on for teachers who need hosted files and larger assets.',
-      unlocks: ['Material uploads', 'Hosted files'],
-      enforcedOn: ['Teacher storage add-on checkout'],
-      requiredForSystemBase: false,
-    },
-    {
-      key: 'live_class',
-      label: 'Live Classes Add-on',
-      monthly: 2,
-      yearly: 24,
-      description: 'Optional live-class add-on for teachers who need realtime teaching tools.',
-      unlocks: ['Start live sessions', 'Run live classes'],
-      enforcedOn: ['Teacher live-class add-on checkout'],
-      requiredForSystemBase: false,
-    },
-  ],
-  addons: [
-    { key: 'recording', label: 'Recording', price: 3, unit: '/month', description: 'Keep recordings enabled for class playback and archive workflows.' },
-    { key: 'hd', label: 'HD Video', price: 3, unit: '/month', description: 'Higher media quality for premium live classes.' },
-    { key: 'extra_hours', label: 'Extra Hours', price: 2, unit: '/10 hours', description: 'Add headroom when teaching time grows faster than plan usage.' },
-    { key: 'class_size', label: 'Participant Boost', price: 5, unit: '/tier', description: 'Increase participant caps for large live cohorts.' },
-    { key: 'student_video', label: 'Student Video', price: 4, unit: '/month', description: 'Enable more student video feeds with stricter cost controls.' },
-    { key: 'storage', label: 'Extra Storage', price: 2, unit: '/GB', description: 'Additional storage capacity on top of the base Cloudflare Storage service.' },
-  ],
+  services: [] as Array<never>,
+  addons: [] as Array<never>,
   costModel: {
     sfuPerVideoGb: 0.05,
     storagePerGb: 0.015,
@@ -65,9 +24,9 @@ const BILLING_CATALOG = {
     dangerMargin: 0.4,
   },
   enforcementPipeline: [
-    'Admin and superadmin access follows one main subscription.',
-    'Teacher storage and live classes are optional add-ons.',
-    'Live-hour overflow is billed separately from the main subscription.',
+    'Students, teachers and admins pay no subscription.',
+    'Storage and live classes are included for everyone.',
+    'The super admin hosting bill is paid to Ndovera Hosting.',
   ],
 };
 
@@ -77,16 +36,6 @@ const toNumber = (value: unknown) => {
 };
 
 const roundCurrency = (value: number) => Math.round(value * 100) / 100;
-const roundHours = (value: number) => Math.round(value * 10) / 10;
-
-const getPaymentTimestamp = (entry: { createdAt?: string; paymentDate?: string; created_at?: string }) =>
-  new Date(entry.createdAt || entry.paymentDate || entry.created_at || 0).getTime();
-
-const getEffectiveAddonPrice = (key: string, pricingOverrides: Array<{ target?: string; target_id?: string | number; new_price?: number }> = []) => {
-  const basePrice = toNumber(BILLING_CATALOG.addons.find((entry) => entry.key === key)?.price);
-  const override = pricingOverrides.find((entry) => entry.target === 'addon' && String(entry.target_id) === key);
-  return roundCurrency(override ? toNumber(override.new_price) : basePrice);
-};
 
 const safeFirst = async <T>(db: D1Database, query: string, binds: unknown[] = []): Promise<T | null> => {
   try {
@@ -161,179 +110,7 @@ const calculateProfitSummary = (revenue: number, cost: number) => {
   };
 };
 
-const getServiceFees = (service: BillingServiceKey) =>
-  BILLING_CATALOG.services.find((entry) => entry.key === service) ?? BILLING_CATALOG.services[0];
-
-const billingRequiredNow = () => Date.now() >= new Date(BILLING_START_DATE).getTime();
-
-async function getPlatformSubscriptionState(db: D1Database, userId: number) {
-  const [activeSubscription, pendingPayments, paymentHistory] = await Promise.all([
-    safeFirst<any>(
-      db,
-      `SELECT s.*
-       FROM subscriptions s
-       WHERE s.userId = ?
-         AND s.status = 'active'
-         AND s.endDate > datetime('now')
-         AND EXISTS (
-           SELECT 1
-           FROM subscription_payments p
-           WHERE p.subscriptionId = s.id
-             AND p.status = 'success'
-         )
-       ORDER BY s.createdAt DESC
-       LIMIT 1`,
-      [userId],
-    ),
-    safeAll<any>(
-      db,
-      `SELECT p.*, s.planType
-       FROM subscription_payments p
-       JOIN subscriptions s ON s.id = p.subscriptionId
-       WHERE s.userId = ?
-         AND p.status = 'pending'
-       ORDER BY p.createdAt DESC`,
-      [userId],
-    ),
-    safeAll<any>(
-      db,
-      `SELECT p.amount, p.status, p.transactionRef, p.paymentDate, p.createdAt, p.paymentGateway, s.planType, 'platform' as subscriptionType
-       FROM subscription_payments p
-       JOIN subscriptions s ON s.id = p.subscriptionId
-       WHERE s.userId = ?
-       ORDER BY p.createdAt DESC
-       LIMIT 8`,
-      [userId],
-    ),
-  ]);
-
-  return {
-    service: 'platform',
-    label: getServiceFees('platform').label,
-    fees: getServiceFees('platform'),
-    requiresSubscription: billingRequiredNow(),
-    hasActiveSubscription: Boolean(activeSubscription),
-    subscription: activeSubscription,
-    pendingPayments,
-    paymentHistory,
-  };
-}
-
-async function getScopedServiceState(db: D1Database, userId: number, serviceType: 'storage' | 'live_class') {
-  try {
-    const [activeSubscription, pendingPayments, paymentHistory] = await Promise.all([
-      safeFirst<any>(
-        db,
-        `SELECT s.*
-         FROM live_class_subscriptions s
-         WHERE s.userId = ?
-           AND s.serviceType = ?
-           AND s.status = 'active'
-           AND s.endDate > datetime('now')
-           AND EXISTS (
-             SELECT 1
-             FROM live_class_subscription_payments p
-             WHERE p.subscriptionId = s.id
-               AND p.serviceType = ?
-               AND p.status = 'success'
-           )
-         ORDER BY s.createdAt DESC
-         LIMIT 1`,
-        [userId, serviceType, serviceType],
-      ),
-      safeAll<any>(
-        db,
-        `SELECT p.*, s.planType
-         FROM live_class_subscription_payments p
-         JOIN live_class_subscriptions s ON s.id = p.subscriptionId
-         WHERE s.userId = ?
-           AND p.serviceType = ?
-           AND s.serviceType = ?
-           AND p.status = 'pending'
-         ORDER BY p.createdAt DESC`,
-        [userId, serviceType, serviceType],
-      ),
-      safeAll<any>(
-        db,
-        `SELECT p.amount, p.status, p.transactionRef, p.paymentDate, p.createdAt, p.paymentGateway, s.planType, p.serviceType as subscriptionType
-         FROM live_class_subscription_payments p
-         JOIN live_class_subscriptions s ON s.id = p.subscriptionId
-         WHERE s.userId = ?
-           AND p.serviceType = ?
-           AND s.serviceType = ?
-         ORDER BY p.createdAt DESC
-         LIMIT 8`,
-        [userId, serviceType, serviceType],
-      ),
-    ]);
-
-    return {
-      service: serviceType,
-      label: getServiceFees(serviceType).label,
-      fees: getServiceFees(serviceType),
-      requiresSubscription: billingRequiredNow(),
-      hasActiveSubscription: Boolean(activeSubscription),
-      subscription: activeSubscription,
-      pendingPayments,
-      paymentHistory,
-    };
-  } catch {
-    if (serviceType === 'live_class') {
-      const legacyHistory = await safeAll<any>(
-        db,
-        `SELECT p.amount, p.status, p.transactionRef, p.paymentDate, p.createdAt, p.paymentGateway, s.planType, 'live_class' as subscriptionType
-         FROM live_class_subscription_payments p
-         JOIN live_class_subscriptions s ON s.id = p.subscriptionId
-         WHERE s.userId = ?
-         ORDER BY p.createdAt DESC
-         LIMIT 8`,
-        [userId],
-      );
-
-      return {
-        service: serviceType,
-        label: getServiceFees(serviceType).label,
-        fees: getServiceFees(serviceType),
-        requiresSubscription: billingRequiredNow(),
-        hasActiveSubscription: Boolean(
-          await safeFirst<any>(
-            db,
-            `SELECT s.id
-             FROM live_class_subscriptions s
-             WHERE s.userId = ?
-               AND s.status = 'active'
-               AND s.endDate > datetime('now')
-             ORDER BY s.createdAt DESC
-             LIMIT 1`,
-            [userId],
-          ),
-        ),
-        subscription: null,
-        pendingPayments: [],
-        paymentHistory: legacyHistory,
-      };
-    }
-
-    return {
-      service: serviceType,
-      label: getServiceFees(serviceType).label,
-      fees: getServiceFees(serviceType),
-      requiresSubscription: billingRequiredNow(),
-      hasActiveSubscription: false,
-      subscription: null,
-      pendingPayments: [],
-      paymentHistory: [],
-    };
-  }
-}
-
 async function buildTeacherMetrics(db: D1Database, teacher: { id: number; name: string; email: string; role: string; status?: string }) {
-  const [platformState, storageState, liveClassState] = await Promise.all([
-    getPlatformSubscriptionState(db, teacher.id),
-    getScopedServiceState(db, teacher.id, 'storage'),
-    getScopedServiceState(db, teacher.id, 'live_class'),
-  ]);
-
   const liveHours = await getTeacherLiveHoursUsage(db, teacher.id);
 
   const [courseStats, classStats, materialStats, liveSessionStats, revenueStats, platformRevenue, storageRevenue, liveClassRevenue, systemEvents] = await Promise.all([
@@ -428,34 +205,22 @@ async function buildTeacherMetrics(db: D1Database, teacher: { id: number; name: 
   const estimatedRevenue = roundCurrency(platformCourseRevenue + subscriptionRevenue);
   const profitability = calculateProfitSummary(estimatedRevenue, costs.totalCost);
 
-  const teacherSubscriptions = {
-    platform: {
-      ...platformState,
-      label: 'Core Access',
-      requiresSubscription: false,
-    },
-    storage: {
-      ...storageState,
-      label: 'Storage Add-on',
-      requiresSubscription: false,
-    },
-    liveClass: {
-      ...liveClassState,
-      label: 'Live Classes Add-on',
-      requiresSubscription: false,
-    },
-  };
-
-  const dueItems: Array<{ key: string; label: string; monthly: number; yearly: number; pendingPayments: number }> = [];
-
-  const paymentHistory = [...storageState.paymentHistory, ...liveClassState.paymentHistory]
-    .sort((left, right) => new Date(right.createdAt || right.paymentDate || 0).getTime() - new Date(left.createdAt || left.paymentDate || 0).getTime())
-    .slice(0, 12);
+  // Past add-on payments, kept for the teacher's records. Nothing is due any more.
+  const paymentHistory = await safeAll<any>(
+    db,
+    `SELECT p.amount, p.status, p.transactionRef, p.paymentDate, p.createdAt, p.paymentGateway, s.planType, p.serviceType as subscriptionType
+     FROM live_class_subscription_payments p
+     JOIN live_class_subscriptions s ON s.id = p.subscriptionId
+     WHERE s.userId = ?
+     ORDER BY p.createdAt DESC
+     LIMIT 12`,
+    [teacher.id],
+  );
 
   return {
     teacher,
-    subscriptions: teacherSubscriptions,
-    dueItems,
+    subscriptions: {},
+    dueItems: [],
     dueCount: 0,
     dueAmount: 0,
     usage: {
@@ -539,273 +304,6 @@ async function buildStudentPaymentsSnapshot(db: D1Database) {
   };
 }
 
-function getPaymentQueryConfig(service: BillingServiceKey) {
-  if (service === 'platform') {
-    return {
-      subscriptionTable: 'subscriptions',
-      paymentTable: 'subscription_payments',
-      serviceClause: '',
-      binds: [] as unknown[],
-      subscriptionType: 'platform',
-    };
-  }
-
-  return {
-    subscriptionTable: 'live_class_subscriptions',
-    paymentTable: 'live_class_subscription_payments',
-    serviceClause: ' AND s.serviceType = ? AND p.serviceType = ?',
-    binds: [service, service] as unknown[],
-    subscriptionType: service,
-  };
-}
-
-async function getRolePaymentStats(db: D1Database, role: string, service: BillingServiceKey) {
-  const config = getPaymentQueryConfig(service);
-  const stats = await safeFirst<{
-    successAmount: number;
-    pendingAmount: number;
-    successCount: number;
-    pendingCount: number;
-  }>(
-    db,
-    `SELECT
-       COALESCE(SUM(CASE WHEN p.status = 'success' THEN p.amount ELSE 0 END), 0) as successAmount,
-       COALESCE(SUM(CASE WHEN p.status = 'pending' THEN p.amount ELSE 0 END), 0) as pendingAmount,
-       COALESCE(SUM(CASE WHEN p.status = 'success' THEN 1 ELSE 0 END), 0) as successCount,
-       COALESCE(SUM(CASE WHEN p.status = 'pending' THEN 1 ELSE 0 END), 0) as pendingCount
-     FROM ${config.paymentTable} p
-     JOIN ${config.subscriptionTable} s ON s.id = p.subscriptionId
-     JOIN users u ON u.id = s.userId
-     WHERE u.role = ?${config.serviceClause}`,
-    [role, ...config.binds],
-  );
-
-  return {
-    service,
-    label: getServiceFees(service).label,
-    successAmount: roundCurrency(toNumber(stats?.successAmount)),
-    pendingAmount: roundCurrency(toNumber(stats?.pendingAmount)),
-    successCount: toNumber(stats?.successCount),
-    pendingCount: toNumber(stats?.pendingCount),
-  };
-}
-
-async function getRecentRolePayments(db: D1Database, role: string, service: BillingServiceKey, limit = 12) {
-  const config = getPaymentQueryConfig(service);
-  return safeAll<any>(
-    db,
-    `SELECT
-       p.id,
-       p.amount,
-       p.status,
-       p.transactionRef,
-       p.paymentDate,
-       p.createdAt,
-       s.planType,
-       '${config.subscriptionType}' as subscriptionType,
-       u.id as userId,
-       u.name as userName,
-       u.email as userEmail
-     FROM ${config.paymentTable} p
-     JOIN ${config.subscriptionTable} s ON s.id = p.subscriptionId
-     JOIN users u ON u.id = s.userId
-     WHERE u.role = ?${config.serviceClause}
-     ORDER BY p.createdAt DESC
-     LIMIT ?`,
-    [role, ...config.binds, limit],
-  );
-}
-
-async function buildTeacherPaymentsSnapshot(db: D1Database, teacherMetrics: Array<any>) {
-  const [platformStats, storageStats, liveClassStats, platformRecent, storageRecent, liveClassRecent] = await Promise.all([
-    getRolePaymentStats(db, 'teacher', 'platform'),
-    getRolePaymentStats(db, 'teacher', 'storage'),
-    getRolePaymentStats(db, 'teacher', 'live_class'),
-    getRecentRolePayments(db, 'teacher', 'platform'),
-    getRecentRolePayments(db, 'teacher', 'storage'),
-    getRecentRolePayments(db, 'teacher', 'live_class'),
-  ]);
-
-  const breakdown = [platformStats, storageStats, liveClassStats];
-  const recent = [...platformRecent, ...storageRecent, ...liveClassRecent]
-    .sort((left, right) => getPaymentTimestamp(right) - getPaymentTimestamp(left))
-    .slice(0, 18)
-    .map((payment) => ({
-      ...payment,
-      label: getServiceFees(payment.subscriptionType as BillingServiceKey).label,
-    }));
-
-  return {
-    totals: {
-      collectedAmount: roundCurrency(breakdown.reduce((sum, entry) => sum + entry.successAmount, 0)),
-      pendingAmount: roundCurrency(breakdown.reduce((sum, entry) => sum + entry.pendingAmount, 0)),
-      successCount: breakdown.reduce((sum, entry) => sum + entry.successCount, 0),
-      pendingCount: breakdown.reduce((sum, entry) => sum + entry.pendingCount, 0),
-      dueTeachers: teacherMetrics.filter((entry) => toNumber(entry.dueCount) > 0).length,
-      dueAmount: roundCurrency(teacherMetrics.reduce((sum, entry) => sum + toNumber(entry.dueAmount), 0)),
-    },
-    breakdown,
-    recent,
-  };
-}
-
-async function buildSystemPaymentsSnapshot(options: {
-  db: D1Database;
-  billingOwner: { id: number; name: string; email: string; role: string };
-  teacherMetrics: Array<any>;
-  pricingOverrides: Array<any>;
-}) {
-  const { db, billingOwner, teacherMetrics, pricingOverrides } = options;
-  const [platformState, storageState, liveClassState, settingsRows] = await Promise.all([
-    getPlatformSubscriptionState(db, billingOwner.id),
-    getScopedServiceState(db, billingOwner.id, 'storage'),
-    getScopedServiceState(db, billingOwner.id, 'live_class'),
-    safeAll<{ key: string; value: string }>(
-      db,
-      `SELECT key, value
-       FROM platform_settings
-       WHERE key = ?
-          OR key LIKE ?
-       ORDER BY key`,
-      [SYSTEM_PREPAID_HOURS_KEY, `${SYSTEM_LIVE_HOURS_ALLOCATION_PREFIX}%`],
-    ),
-  ]);
-
-  const prepaidBalance = roundHours(
-    toNumber(settingsRows.find((row) => row.key === SYSTEM_PREPAID_HOURS_KEY)?.value),
-  );
-  const allocationMap = new Map<number, number>();
-  for (const row of settingsRows) {
-    if (!row.key.startsWith(SYSTEM_LIVE_HOURS_ALLOCATION_PREFIX)) {
-      continue;
-    }
-
-    const teacherId = Number(row.key.slice(SYSTEM_LIVE_HOURS_ALLOCATION_PREFIX.length));
-    if (!Number.isFinite(teacherId)) {
-      continue;
-    }
-
-    allocationMap.set(teacherId, roundHours(toNumber(row.value)));
-  }
-
-  const totalLiveHoursUsed = roundHours(
-    teacherMetrics.reduce((sum, entry) => sum + toNumber(entry.liveHours?.hoursUsedThisMonth), 0),
-  );
-  const totalStorageGB = roundCurrency(
-    teacherMetrics.reduce((sum, entry) => sum + toNumber(entry.usage?.storageGB), 0),
-  );
-  const overflowHours = roundHours(Math.max(0, totalLiveHoursUsed - SYSTEM_BASE_LIVE_HOURS));
-  const billableOverflowHours = roundHours(Math.max(0, overflowHours - prepaidBalance));
-  const extraHoursUnitPrice = getEffectiveAddonPrice('extra_hours', pricingOverrides);
-  const overflowUnits = billableOverflowHours > 0 ? Math.ceil(billableOverflowHours / 10) : 0;
-  const overflowCharge = roundCurrency(overflowUnits * extraHoursUnitPrice);
-  const serviceStates = [platformState, storageState, liveClassState];
-  const baseServiceStates = [platformState];
-  const baseDueItems = baseServiceStates
-    .filter((entry) => entry.requiresSubscription && !entry.hasActiveSubscription)
-    .map((entry) => ({
-      key: entry.service,
-      label: entry.label,
-      monthly: roundCurrency(toNumber(entry.fees?.monthly)),
-      yearly: roundCurrency(toNumber(entry.fees?.yearly)),
-      status: 'due',
-    }));
-  const baseDueAmount = roundCurrency(baseDueItems.reduce((sum, entry) => sum + entry.monthly, 0));
-  const paymentHistory = [...platformState.paymentHistory, ...storageState.paymentHistory, ...liveClassState.paymentHistory]
-    .sort((left, right) => getPaymentTimestamp(right) - getPaymentTimestamp(left))
-    .slice(0, 14);
-  const allocations = teacherMetrics
-    .map((entry) => {
-      const allocatedHours = roundHours(allocationMap.get(entry.teacher.id) ?? 0);
-      const usedHours = roundHours(toNumber(entry.liveHours?.hoursUsedThisMonth));
-      const baseHours = roundHours(toNumber(entry.liveHours?.baseMonthlyLimitHours));
-      const totalHours = roundHours(toNumber(entry.liveHours?.monthlyLimitHours));
-      return {
-        teacherId: entry.teacher.id,
-        teacherName: entry.teacher.name,
-        teacherEmail: entry.teacher.email,
-        baseHours,
-        allocatedHours,
-        totalHours,
-        usedHours,
-        remainingHours: roundHours(toNumber(entry.liveHours?.remainingHours)),
-        dueCount: toNumber(entry.dueCount),
-        hasLiveClassAccess: Boolean(entry.subscriptions?.liveClass?.hasActiveSubscription),
-      };
-    })
-    .sort((left, right) => {
-      if (right.allocatedHours !== left.allocatedHours) {
-        return right.allocatedHours - left.allocatedHours;
-      }
-
-      return left.teacherName.localeCompare(right.teacherName);
-    });
-  const allocatedHours = roundHours(allocations.reduce((sum, entry) => sum + entry.allocatedHours, 0));
-  const availableToAllocate = roundHours(Math.max(0, prepaidBalance - allocatedHours));
-  const overAllocatedHours = roundHours(Math.max(0, allocatedHours - prepaidBalance));
-  const monthlyBaseStack = roundCurrency(
-    BILLING_CATALOG.services
-      .filter((entry) => entry.requiredForSystemBase)
-      .reduce((sum, entry) => sum + toNumber(entry.monthly), 0),
-  );
-  const yearlyBaseStack = roundCurrency(
-    BILLING_CATALOG.services
-      .filter((entry) => entry.requiredForSystemBase)
-      .reduce((sum, entry) => sum + toNumber(entry.yearly), 0),
-  );
-  const addonCatalog = BILLING_CATALOG.addons.map((addon) => ({
-    ...addon,
-    basePrice: roundCurrency(toNumber(addon.price)),
-    effectivePrice: getEffectiveAddonPrice(addon.key, pricingOverrides),
-  }));
-
-  return {
-    billingOwner: {
-      id: billingOwner.id,
-      name: billingOwner.name,
-      email: billingOwner.email,
-      role: billingOwner.role,
-    },
-    serviceStates,
-    paymentHistory,
-    baseDueItems,
-    monthlyBaseStack,
-    yearlyBaseStack,
-    baseDueAmount,
-    variableDueAmount: overflowCharge,
-    totalDueAmount: roundCurrency(baseDueAmount + overflowCharge),
-    baseLiveHoursCovered: SYSTEM_BASE_LIVE_HOURS,
-    totalLiveHoursUsed,
-    overflowHours,
-    billableOverflowHours,
-    totalStorageGB,
-    prepaidBalance,
-    allocatedHours,
-    availableToAllocate,
-    overAllocatedHours,
-    dueLines: [
-      {
-        key: 'platform',
-        label: 'Main Subscription',
-        amount: 9,
-        status: platformState.hasActiveSubscription ? 'covered' : 'due',
-        description: 'Single monthly base subscription for the admin billing cycle.',
-      },
-      ...(overflowCharge > 0
-        ? [{
-            key: 'extra_hours',
-            label: 'Extra Hours',
-            amount: overflowCharge,
-            status: 'due',
-            description: `${billableOverflowHours} billable live hours over the ${SYSTEM_BASE_LIVE_HOURS}-hour base allocation.`,
-          }]
-        : []),
-    ],
-    allocations,
-    addonCatalog,
-  };
-}
-
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const user = await getAuthUser(request, env.DB);
   if (!user) {
@@ -829,12 +327,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       name: user.name,
       email: user.email,
       role: user.role,
-      systemOverride: isSystemOverride(user),
       canTrackEverything: user.role === 'super_admin',
-      systemOnly: isSystemOverride(user),
     },
     catalog: BILLING_CATALOG,
-    billingStartDate: BILLING_START_DATE,
     tracking: trackingSummary,
     superAdminBilling: await getSuperAdminBillingStatus(user, env.DB),
   };
@@ -853,7 +348,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   );
 
   const teacherMetrics = await Promise.all(teachers.map((teacher) => buildTeacherMetrics(env.DB, teacher)));
-  const billingOwner = await resolveSystemBillingUser(user, env.DB);
   const defaultLiveHoursPolicy = await getDefaultLiveHoursPolicy(env.DB);
   const systemEvents = await safeAll<{ action: string; description: string; timestamp: string }>(
     env.DB,
@@ -864,16 +358,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
      LIMIT 20`,
   );
   const pricingOverrides = await safeAll<any>(env.DB, 'SELECT * FROM pricing_overrides WHERE active = 1 ORDER BY updated_at DESC LIMIT 20');
-  const [studentPayments, teacherPayments, systemPayments] = await Promise.all([
-    buildStudentPaymentsSnapshot(env.DB),
-    buildTeacherPaymentsSnapshot(env.DB, teacherMetrics),
-    buildSystemPaymentsSnapshot({
-      db: env.DB,
-      billingOwner,
-      teacherMetrics,
-      pricingOverrides,
-    }),
-  ]);
+  const studentPayments = await buildStudentPaymentsSnapshot(env.DB);
 
   const totalEstimatedRevenue = roundCurrency(teacherMetrics.reduce((sum, item) => sum + toNumber(item.revenue.estimatedRevenue), 0));
   const totalEstimatedCost = roundCurrency(teacherMetrics.reduce((sum, item) => sum + toNumber(item.costs.totalCost), 0));
@@ -901,8 +386,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     pricingOverrides,
     systemEvents,
     studentPayments,
-    teacherPayments,
-    systemPayments,
   };
 
   return Response.json(response);

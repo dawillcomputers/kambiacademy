@@ -7,7 +7,7 @@ import { bootcampApi } from '../lib/bootcamp';
 type VerificationState = 'verifying' | 'success' | 'failed';
 
 const resolveDashboardPath = (role?: string) => {
-  if (role === 'super_admin' || role === 'SOU') {
+  if (role === 'super_admin') {
     return '/superadmin';
   }
 
@@ -23,23 +23,15 @@ const resolveDashboardPath = (role?: string) => {
 };
 
 const humanizeType = (type: string | null) => {
-  if (type === 'bundle') {
-    return 'Teacher Add-ons';
-  }
-
-  if (type === 'live_class' || type === 'liveClass') {
-    return 'Live Classes Add-on';
-  }
-
-  if (type === 'storage') {
-    return 'Storage Add-on';
+  if (type === 'system_billing') {
+    return 'Ndovera Hosting';
   }
 
   if (type === 'student_course') {
     return 'Course Enrollment';
   }
 
-  return 'Main Subscription';
+  return 'Subscription';
 };
 
 const PaymentCallback: React.FC = () => {
@@ -53,7 +45,6 @@ const PaymentCallback: React.FC = () => {
   const subscriptionId = searchParams.get('sid') || '';
   const courseSlug = searchParams.get('course') || '';
   const bootcampSlug = searchParams.get('slug') || '';
-  const bundleTypes = searchParams.get('bundle') || '';
   const transactionRef = searchParams.get('tx_ref') || '';
   const flutterwaveTransactionId = searchParams.get('transaction_id') || undefined;
   const status = searchParams.get('status') || 'failed';
@@ -120,46 +111,29 @@ const PaymentCallback: React.FC = () => {
           return;
         }
 
-        if (!subscriptionId) {
+        if (subscriptionType === 'system_billing') {
+          const response = await api.verifySystemBillingPayment({ transactionRef, flutterwaveTransactionId });
+          if (cancelled) {
+            return;
+          }
+
+          if (response.status === 'success') {
+            setState('success');
+            setMessage(response.message || 'Hosting payment confirmed.');
+            return;
+          }
+
           setState('failed');
-          setMessage('Missing subscription details in callback.');
+          setMessage(response.message || 'The hosting payment could not be confirmed yet.');
           return;
         }
 
-        const response = subscriptionType === 'bundle'
-          ? await api.verifyTeacherSubscriptionBundlePayment({
-              items: subscriptionId
-                .split(',')
-                .map((value) => value.trim())
-                .filter(Boolean)
-                .map((value, index) => ({
-                  subscriptionId: value,
-                  subscriptionType: (bundleTypes.split(',')[index] || 'platform') as 'platform' | 'liveClass' | 'storage' | 'live_class',
-                })),
-              transactionRef,
-              flutterwaveTransactionId,
-              status,
-            })
-          : await api.verifyTeacherSubscriptionPayment({
-              subscriptionId,
-              transactionRef,
-              flutterwaveTransactionId,
-              status,
-              subscriptionType: subscriptionType as 'platform' | 'liveClass' | 'storage' | 'live_class',
-            });
-
-        if (cancelled) {
-          return;
-        }
-
-        if (response.status === 'success') {
-          setState('success');
-          setMessage(response.message || `${humanizeType(subscriptionType)} payment verified successfully.`);
-          return;
-        }
-
+        // Older subscription checkouts (storage, live classes, admin) were removed.
         setState('failed');
-        setMessage(response.message || `${humanizeType(subscriptionType)} payment could not be verified.`);
+        setMessage(subscriptionId
+          ? 'Subscriptions have been removed, so this older payment link no longer applies. Please contact support if you were charged.'
+          : 'Missing payment callback details. Please return to your dashboard.');
+        return;
       } catch (error) {
         if (cancelled) {
           return;
@@ -175,7 +149,7 @@ const PaymentCallback: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [bootcampSlug, bundleTypes, courseSlug, flutterwaveTransactionId, status, subscriptionId, subscriptionType, transactionRef, user?.country]);
+  }, [bootcampSlug, courseSlug, flutterwaveTransactionId, status, subscriptionId, subscriptionType, transactionRef, user?.country]);
 
   useEffect(() => {
     if (state !== 'success') {

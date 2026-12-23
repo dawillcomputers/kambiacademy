@@ -1,19 +1,10 @@
-import { checkSubscription, getAuthUser } from '../../_shared/auth';
+import { getAuthUser } from '../../_shared/auth';
 
 interface Env {
   DB: D1Database;
   BUCKET: R2Bucket;
 }
 
-const INCLUDED_STORAGE_BYTES = 2 * 1024 * 1024 * 1024;
-
-async function getTeacherStorageBytes(db: D1Database, tutorId: number | string) {
-  const row = await db.prepare(
-    'SELECT COALESCE(SUM(file_size), 0) as storageBytes FROM course_materials WHERE tutor_id = ?',
-  ).bind(tutorId).first<{ storageBytes: number | string | null }>();
-
-  return Number(row?.storageBytes || 0);
-}
 
 async function getUser(request: Request, db: D1Database) {
   // Try normal auth header first
@@ -55,11 +46,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       return Response.json({ error: 'Access denied.' }, { status: 403 });
     }
 
-    const storageBytes = await getTeacherStorageBytes(env.DB, user.id);
-    const hasStorageAccess = storageBytes <= INCLUDED_STORAGE_BYTES || await checkSubscription(user, env.DB, 'storage');
-    if (!hasStorageAccess) {
-      return Response.json({ error: 'Active cloud storage subscription required.' }, { status: 402 });
-    }
   } else {
     const enrolled = await env.DB.prepare('SELECT 1 FROM enrollments WHERE user_id = ? AND course_slug = ?')
       .bind(user.id, material.course_slug).first();

@@ -1,4 +1,4 @@
-import { getAuthUser, isSystemOverride } from '../../_shared/auth';
+import { getAuthUser } from '../../_shared/auth';
 import { getPayoutFlutterwaveSecret, getTeacherPayoutEligibility, initiateFlutterwaveTransfer, maskAccountNumber } from '../../_shared/payouts';
 
 interface Env {
@@ -42,7 +42,7 @@ interface PayoutResult {
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const user = await getAuthUser(request, env.DB);
-  if (!user || (user.role !== 'super_admin' && !isSystemOverride(user))) {
+  if (!user || user.role !== 'super_admin') {
     return Response.json({ error: 'Unauthorized' }, { status: 403 });
   }
 
@@ -97,7 +97,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const user = await getAuthUser(request, env.DB);
-  if (!user || (user.role !== 'super_admin' && !isSystemOverride(user))) {
+  if (!user || user.role !== 'super_admin') {
     return Response.json({ error: 'Unauthorized' }, { status: 403 });
   }
 
