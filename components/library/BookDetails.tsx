@@ -79,7 +79,7 @@ const BookDetails: React.FC = () => {
   const canReadOnline = book.format === 'pdf' && (book.access_type === 'read' || book.isFree || book.owned);
 
   const requireUser = () => {
-    if (!user) { navigate('/login', { state: { from: `/library/book/${bookId}` } }); return false; }
+    if (!user) { navigate(`/login?redirect=${encodeURIComponent(`/library/book/${bookId}`)}`); return false; }
     return true;
   };
 

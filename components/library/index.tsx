@@ -84,7 +84,7 @@ const LibraryShell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
 const RequireReader: React.FC<{ children: React.ReactElement }> = ({ children }) => {
   const { user } = useAuth();
   const location = useLocation();
-  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  if (!user) return <Navigate to={`/login?redirect=${encodeURIComponent(location.pathname + location.search)}`} replace />;
   return children;
 };
 
