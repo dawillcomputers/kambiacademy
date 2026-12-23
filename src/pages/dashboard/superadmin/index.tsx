@@ -11,24 +11,12 @@ import SuperAdminAnalytics from './analytics';
 import SuperAdminFinance from './finance';
 import SuperAdminSettings from './settings';
 import SuperAdminAudit from './audit';
-import SuperAdminBilling, { formatCharge, startHostingPayment } from './billing';
+import SuperAdminBilling from './billing';
+import { OverdueBillPopup, PaymentUnavailableNotice, formatCharge, formatLagosDate, overduePopupKey, usePayHosting } from './hostingBill';
 import SuperAdminLiveHours from './live-hours';
 import SuperAdminCampaigns from './campaigns';
 import SuperAdminMessages from './messages';
 import SuperAdminLibrary from './library';
-
-const formatLagosDate = (value?: string | null) => {
-  if (!value) {
-    return 'Not set';
-  }
-
-  return new Date(value).toLocaleDateString('en-GB', {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'Africa/Lagos',
-  });
-};
 
 // Shown on every super admin page while the hosting bill has a balance.
 const HostingBillBanner: React.FC<{ billing: any }> = ({ billing }) => {
@@ -36,7 +24,7 @@ const HostingBillBanner: React.FC<{ billing: any }> = ({ billing }) => {
   return (
     <section className="mx-6 mt-6 flex flex-col gap-4 rounded-[28px] border border-amber-400/20 bg-[linear-gradient(135deg,rgba(245,158,11,0.14),rgba(17,27,46,0.94))] px-6 py-5 shadow-xl shadow-black/20 lg:mx-8 md:flex-row md:items-center md:justify-between">
       <div>
-        <p className="text-xs font-semibold uppercase tracking-[0.28em] text-[#A9B4CC]">Hosting bill · {bill?.payee || 'Ndovera Hosting'}</p>
+        <p className="text-xs font-semibold uppercase tracking-[0.28em] text-[#A9B4CC]">Academy subscription · paid to {bill?.payee || 'Ndovera Hosting'}</p>
         <p className="mt-2 text-sm leading-7 text-amber-100">{billing?.message}</p>
         <p className="text-xs text-[#A9B4CC]">Dashboard locks on {formatLagosDate(bill?.lockAt)} if unpaid.</p>
       </div>
@@ -52,20 +40,8 @@ const HostingBillBanner: React.FC<{ billing: any }> = ({ billing }) => {
 
 // The whole dashboard is replaced by this screen once it is locked.
 const HostingLockScreen: React.FC<{ billing: any }> = ({ billing }) => {
-  const [paying, setPaying] = useState(false);
-  const [error, setError] = useState('');
+  const { pay, paying, noticeOpen, closeNotice } = usePayHosting();
   const bill = billing?.bill;
-
-  const pay = async () => {
-    setPaying(true);
-    setError('');
-    try {
-      await startHostingPayment('balance');
-    } catch (payError) {
-      setError(payError instanceof Error ? payError.message : 'Could not start the payment.');
-      setPaying(false);
-    }
-  };
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-[#0B1220] px-6">
@@ -73,16 +49,16 @@ const HostingLockScreen: React.FC<{ billing: any }> = ({ billing }) => {
         <div className="text-5xl">🔒</div>
         <h1 className="mt-4 text-2xl font-bold text-[#EAF0FF]">This dashboard is locked</h1>
         <p className="mt-4 text-sm leading-7 text-[#A9B4CC]">{billing?.message}</p>
-        {error && <p className="mt-4 text-sm font-medium text-rose-300">{error}</p>}
         <button
           type="button"
-          onClick={() => { void pay(); }}
-          disabled={paying}
+          onClick={() => { void pay('balance'); }}
+          disabled={Boolean(paying)}
           className="mt-8 w-full rounded-full bg-indigo-500 px-6 py-3.5 text-base font-semibold text-white transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-60"
         >
-          {paying ? 'Opening payment…' : `Pay ${bill ? formatCharge(bill.amountOwedCharge, bill.chargeCurrency) : ''} to ${bill?.payee || 'Ndovera Hosting'}`}
+          {paying ? 'Opening payment…' : `Pay ${bill ? formatCharge(bill.amountOwedCharge, bill.chargeCurrency) : ''} now`}
         </button>
       </div>
+      <PaymentUnavailableNotice open={noticeOpen} onClose={closeNotice} />
     </div>
   );
 };
@@ -108,6 +84,7 @@ const SuperAdminRoutes: React.FC = () => {
   const [subscriptionState, setSubscriptionState] = useState<any>(null);
   const [subscriptionLoading, setSubscriptionLoading] = useState(true);
   const [subscriptionError, setSubscriptionError] = useState('');
+  const [showOverduePopup, setShowOverduePopup] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -119,6 +96,10 @@ const SuperAdminRoutes: React.FC = () => {
         const response = await api.get('/api/subscriptions?action=current');
         if (!cancelled) {
           setSubscriptionState(response);
+          // Once per sign-in, a full-screen reminder while anything is owed.
+          if (response?.superAdminBilling?.status === 'owing' && !localStorage.getItem(overduePopupKey())) {
+            setShowOverduePopup(true);
+          }
         }
       } catch (error) {
         if (!cancelled) {
@@ -155,6 +136,15 @@ const SuperAdminRoutes: React.FC = () => {
     >
       <div className="space-y-6 pb-6">
         {shouldShowBanner && <HostingBillBanner billing={superAdminBilling} />}
+        {showOverduePopup && (
+          <OverdueBillPopup
+            billing={superAdminBilling}
+            onClose={() => {
+              localStorage.setItem(overduePopupKey(), '1');
+              setShowOverduePopup(false);
+            }}
+          />
+        )}
 
         {subscriptionError && (
           <div className="mx-6 rounded-2xl border border-rose-500/20 bg-rose-500/10 px-4 py-3 text-sm font-medium text-rose-200 lg:mx-8">
@@ -164,7 +154,7 @@ const SuperAdminRoutes: React.FC = () => {
 
         {subscriptionLoading ? (
           <div className="mx-6 rounded-[28px] border border-white/10 bg-[#111B2E] px-6 py-10 text-sm text-[#A9B4CC] shadow-lg lg:mx-8">
-            Checking the hosting bill...
+            Checking the academy subscription...
           </div>
         ) : (
           <Routes>

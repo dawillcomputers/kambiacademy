@@ -108,7 +108,7 @@ export async function getSuperAdminBillingStatus(user: any, db: D1Database): Pro
       applies: true,
       status: 'locked',
       label: 'Dashboard locked',
-      message: `The hosting bill of $${bill.amountOwedUsd.toFixed(2)} (${bill.owedMonths} month${bill.owedMonths === 1 ? '' : 's'}) was not paid by ${deadline}. Pay it to unlock the dashboard.`,
+      message: `The academy subscription balance of $${bill.amountOwedUsd.toFixed(2)} (${bill.owedMonths} month${bill.owedMonths === 1 ? '' : 's'}) was not paid by ${deadline}. Pay it to unlock the dashboard.`,
       isLocked: true,
       bill,
     };
@@ -118,7 +118,7 @@ export async function getSuperAdminBillingStatus(user: any, db: D1Database): Pro
     return {
       applies: true,
       status: 'owing',
-      label: 'Hosting bill growing',
+      label: 'Academy subscription overdue',
       message: `$${bill.amountOwedUsd.toFixed(2)} has built up since ${formatLagosDate(bill.paidThrough)} (${bill.owedMonths} month${bill.owedMonths === 1 ? '' : 's'}). It grows by $${bill.monthlyRateUsd.toFixed(2)} each month. Pay by ${deadline} to keep the dashboard open.`,
       isLocked: false,
       bill,
@@ -209,7 +209,7 @@ export async function requireSubscription(request: Request, db: D1Database, type
   }
 
   return new Response(JSON.stringify({
-    error: 'Hosting bill unpaid',
+    error: 'Academy subscription unpaid',
     message: billingStatus.message,
     superAdminBilling: billingStatus,
   }), {

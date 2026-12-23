@@ -91,7 +91,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   const secret = getHostingFlutterwaveSecret(env);
   if (!secret) {
-    return Response.json({ error: 'The Ndovera Hosting payment gateway is not set up yet. Please contact Ndovera Hosting.' }, { status: 503 });
+    return Response.json({ error: 'Online payment will be restored soon. Contact your developer for assistance or for other ways to pay.', code: 'payment_unavailable' }, { status: 503 });
   }
 
   if (body.action === 'checkout') {

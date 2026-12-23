@@ -50,7 +50,7 @@ export const onRequest: PagesFunction<Env> = async ({ request, next, env }) => {
       const billing = await getSuperAdminBillingStatus(user, env.DB);
       if (billing.isLocked) {
         return Response.json({
-          error: 'Hosting bill unpaid',
+          error: 'Academy subscription unpaid',
           message: billing.message,
           superAdminBilling: billing,
         }, { status: 402 });

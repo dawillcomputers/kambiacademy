@@ -1,32 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../../../../lib/api';
+import { PaymentUnavailableNotice, formatCharge, formatLagosDate, usePayHosting } from './hostingBill';
 
-type Plan = 'monthly' | 'quarterly' | 'yearly' | 'balance';
-
-const formatDate = (value?: string | null) => {
-  if (!value) return 'Not set';
-  return new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Africa/Lagos' });
-};
-
-export const formatCharge = (amount: number, currency: string) => {
-  if (currency === 'NGN') return `₦${Math.round(amount).toLocaleString()}`;
-  return `$${Number(amount || 0).toFixed(2)}`;
-};
-
-// Starts a Flutterwave checkout for the hosting bill and sends the browser there.
-export async function startHostingPayment(plan: Plan) {
-  const response = await api.startSystemBillingCheckout(plan);
-  if (!response?.payment_url) {
-    throw new Error('Ndovera Hosting did not return a payment page.');
-  }
-  window.location.href = response.payment_url;
-}
+const formatDate = formatLagosDate;
 
 const SuperAdminBilling: React.FC = () => {
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [paying, setPaying] = useState<Plan | null>(null);
+  const { pay, paying, noticeOpen, closeNotice } = usePayHosting();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -34,7 +16,7 @@ const SuperAdminBilling: React.FC = () => {
     try {
       setData(await api.getSystemBilling());
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'Could not load the hosting bill.');
+      setError(loadError instanceof Error ? loadError.message : 'Could not load the academy subscription.');
     } finally {
       setLoading(false);
     }
@@ -44,17 +26,6 @@ const SuperAdminBilling: React.FC = () => {
     void load();
   }, [load]);
 
-  const pay = async (plan: Plan) => {
-    setPaying(plan);
-    setError('');
-    try {
-      await startHostingPayment(plan);
-    } catch (payError) {
-      setError(payError instanceof Error ? payError.message : 'Could not start the payment.');
-      setPaying(null);
-    }
-  };
-
   const bill = data?.bill;
   const payments: any[] = data?.payments || [];
   const owing = Number(bill?.owedMonths || 0) > 0;
@@ -62,7 +33,7 @@ const SuperAdminBilling: React.FC = () => {
   return (
     <div className="space-y-8 p-6 lg:p-8">
       <section className="rounded-[32px] border border-white/10 bg-[radial-gradient(circle_at_top_left,rgba(99,102,241,0.24),transparent_28%),linear-gradient(135deg,#111b2e,#0b1220_60%,#111827)] px-6 py-8 shadow-2xl shadow-black/30">
-        <p className="text-xs font-semibold uppercase tracking-[0.32em] text-[#A9B4CC]">Hosting bill · {bill?.payee || 'Ndovera Hosting'}</p>
+        <p className="text-xs font-semibold uppercase tracking-[0.32em] text-[#A9B4CC]">Academy subscription · paid to {bill?.payee || 'Ndovera Hosting'}</p>
         <h1 className="mt-3 text-4xl font-bold text-[#EAF0FF]">
           {loading ? 'Loading…' : owing ? `${formatCharge(bill.amountOwedCharge, bill.chargeCurrency)} owed` : 'Paid up'}
         </h1>
@@ -92,11 +63,6 @@ const SuperAdminBilling: React.FC = () => {
       </section>
 
       {error && <div className="rounded-2xl border border-rose-500/20 bg-rose-500/10 px-4 py-3 text-sm font-medium text-rose-200">{error}</div>}
-      {data && !data.gatewayReady && (
-        <div className="rounded-2xl border border-amber-400/20 bg-amber-500/10 px-4 py-3 text-sm font-medium text-amber-100">
-          Online payment to Ndovera Hosting is not switched on yet. Please contact Ndovera Hosting.
-        </div>
-      )}
 
       {bill && (
         <section className="rounded-[28px] border border-white/10 bg-[#111B2E] px-6 py-6 shadow-lg">
@@ -115,7 +81,7 @@ const SuperAdminBilling: React.FC = () => {
                 </p>
                 <button
                   type="button"
-                  disabled={Boolean(paying) || !data.gatewayReady}
+                  disabled={Boolean(paying)}
                   onClick={() => { void pay(option.plan); }}
                   className="mt-4 rounded-full bg-indigo-500 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-60"
                 >
@@ -150,6 +116,7 @@ const SuperAdminBilling: React.FC = () => {
           </div>
         )}
       </section>
+      <PaymentUnavailableNotice open={noticeOpen} onClose={closeNotice} />
     </div>
   );
 };
